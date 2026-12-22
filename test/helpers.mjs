@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const TOOL = path.join(HERE, '..', 'runtime', 'delegate.mjs');
+export const SKILL = path.join(HERE, '..', 'skills', 'task');
+export const TOOL = path.join(SKILL, 'runtime', 'delegate.mjs');
 export const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 export function tempDir(t) {
@@ -51,7 +52,7 @@ export function world(t) {
     MY_API_KEY: 'must-not-leak',
   };
   const run = (...args) => {
-    const r = spawnSync(process.execPath, [TOOL, ...args], { cwd: repo, env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [w.tool, ...args], { cwd: repo, env, encoding: 'utf8' });
     let json = null;
     try { json = JSON.parse(r.stdout); } catch { /* the test checks stderr instead */ }
     return { code: r.status, json, err: r.stderr };
@@ -61,6 +62,7 @@ export function world(t) {
     fs.writeFileSync(file, JSON.stringify({ goal: 'g', allowed: ['src/**', 'db/**'], checks: [{ cmd: 'node -e "process.exit(0)"' }], ...brief }));
     return run('start', '--repo', repo, '--brief', file);
   };
-  return { dir, repo, env, git, run, start, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
+  const w = { tool: TOOL, dir, repo, env, git, run, start, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
+  return w;
 }
 export const startTool = (args, env) => spawn(process.execPath, [TOOL, ...args], { env });

@@ -47,6 +47,12 @@ Sau đó mở một phiên Claude Code mới và gõ `/delegate:task`.
 
 Nếu dùng Claude Code trong terminal, bạn cũng có thể gõ `/plugin marketplace add ...` và `/plugin install ...` ngay trong đó. Khung chat trong VS Code không nhận hai lệnh này: hãy dùng terminal như trên, hoặc gửi riêng `/plugin` để mở màn hình quản lý plugin.
 
+Nếu quen dùng [`npx skills`](https://github.com/vercel-labs/skills), bạn cài bằng lệnh dưới đây rồi gõ `/delegate`. Skill này chỉ chạy với Claude Code. Chọn một trong hai cách, đừng cài cả hai.
+
+```bash
+npx skills add Ductri2006/delegate-skill -g -a claude-code --rename delegate
+```
+
 Muốn dùng thử mà không cài, tải repo về rồi chạy `claude --plugin-dir <thư mục repo>`.
 
 ## Cách dùng

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test as base } from 'node:test';
-import { sleep, startTool, tempDir, world } from './helpers.mjs';
+import { SKILL, sleep, startTool, tempDir, world } from './helpers.mjs';
 
 const test = (name, fn) => base(name, { concurrency: true, timeout: 60_000 }, fn);
 const FILE = 'src/số điện.js';
@@ -193,6 +193,23 @@ test('Microsoft Store folders are hidden from the worker on Windows only', (t) =
   const value = seen[Object.keys(seen).find((k) => k.toUpperCase() === 'PATH')];
   for (const dir of store) assert.equal(value.includes(dir), process.platform !== 'win32');
   assert.ok(value.includes(kept));
+});
+
+// `npx skills add` copies only the skill folder, so nothing in it may depend on the rest of the repository.
+test('the skill folder works on its own', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const copy = path.join(w.dir, 'installed', 'task');
+  fs.cpSync(SKILL, copy, { recursive: true });
+  const text = fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8');
+  assert.doesNotMatch(text, /CLAUDE_PLUGIN_ROOT/);
+  const used = [...text.matchAll(/\$\{CLAUDE_SKILL_DIR\}\/([^"\s]+)/g)].map((m) => m[1]);
+  assert.ok(used.length > 0);
+  for (const file of used) assert.ok(fs.existsSync(path.join(copy, file)), file);
+  w.tool = path.join(copy, used[0]);
+  const { id } = w.start().json;
+  assert.equal(w.run('write', id).code, 0);
+  assert.equal(w.run('review', id).code, 0);
 });
 
 test('watch follows new output and new runs', async (t) => {
