@@ -1,0 +1,12 @@
+{
+  "name": "ductri-delegate",
+  "description": "Delegate coding tasks from Claude Code to Codex, with hard limits.",
+  "owner": { "name": "Ductri2006" },
+  "plugins": [
+    {
+      "name": "delegate",
+      "source": "./",
+      "description": "Claude leads and reviews, Codex writes or reviews in a separate git worktree."
+    }
+  ]
+}

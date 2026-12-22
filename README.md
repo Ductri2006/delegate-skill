@@ -1,1 +1,93 @@
 # delegate-skill
+
+[English](README.en.md)
+
+Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex viết code hoặc review**, còn Antigravity có thể review thêm khi việc rủi ro cao. Người viết làm trong một git worktree riêng, nên không đụng vào thư mục bạn đang mở.
+
+```text
+/delegate:task Thêm kiểm tra số điện thoại ở form đăng ký, có test
+```
+
+> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới thử bằng agent giả lập, chưa có lần review thật nào thành công. Hãy xem kỹ diff trước khi đồng ý commit.
+
+## Vì sao có plugin này
+
+Các giới hạn nằm trong script, không nằm trong prompt, nên agent không tự nới được:
+
+- Tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review cho mỗi việc.
+- Có timeout: viết 10 phút, review 5 phút, mỗi lệnh test 10 phút.
+- Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
+- Nếu việc có khai báo lệnh test, không commit khi test chưa pass trên đúng phiên bản code hiện tại.
+- Không có lệnh push, merge hay xóa.
+
+## Công cụ tương tự
+
+- [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc): plugin chính thức của OpenAI, hợp nếu bạn chỉ cần gọi Codex từ Claude Code.
+- [amElnagdy/delegate-skills](https://github.com/amElnagdy/delegate-skills): dự án khác, không liên quan tới repo này. Hỗ trợ nhiều CLI hơn hẳn và chia việc theo nhóm.
+
+Repo này nhỏ hơn, tập trung vào một quy trình cố định với các giới hạn ở trên.
+
+## Cần có
+
+- [Claude Code](https://code.claude.com)
+- Node.js 22.5 trở lên và Git
+- Codex đã đăng nhập: Codex CLI, hoặc extension ChatGPT/Codex trong VS Code
+- Không bắt buộc: Antigravity CLI (`agy`) đã đăng nhập
+
+## Cài đặt
+
+Gõ trong Claude Code:
+
+```text
+/plugin marketplace add Ductri2006/delegate-skill
+/plugin install delegate@ductri-delegate
+```
+
+Muốn dùng thử mà không cài, tải repo về rồi chạy `claude --plugin-dir <thư mục repo>`.
+
+## Cách dùng
+
+Claude tự chọn chế độ. Bạn cũng có thể ghi tên chế độ vào cuối câu.
+
+| Chế độ | Khi nào | Ai làm |
+|---|---|---|
+| `solo` | Sửa nhỏ, UI, docs | Claude tự làm |
+| `review` | Sửa vừa, dễ sai logic | Claude viết, Codex review |
+| `build` | Việc dài, phạm vi rõ, có test | Codex viết, Claude review |
+| `full` | Phân quyền, migration, bảo mật | Codex viết, Antigravity review, rồi Claude review |
+
+Project phải là repo git có ít nhất một commit. Worktree bắt đầu từ commit gần nhất, nên thay đổi chưa commit không có trong đó. File bị gitignore như `.env` cũng vậy, vì thế test cần `.env` có thể fail.
+
+**Xem agent đang làm gì:** khi bắt đầu một việc `build`, Claude đưa bạn lệnh `watch` để dán vào terminal khác. Codex hiện từng bước; `agy` chỉ báo khi xong.
+
+## Quyền riêng tư và an toàn
+
+- Code và mô tả việc được gửi tới OpenAI, và tới Google nếu dùng `agy`. Quota tính vào tài khoản của bạn. Đừng dùng với code bạn không được phép gửi ra ngoài.
+- Codex chạy trong sandbox, chỉ được ghi trong worktree và một thư mục tạm riêng. **Nhưng nó vẫn có thể đọc file khác trên máy.** Việc không đọc `.env` hiện chỉ dựa vào prompt.
+- `agy` được yêu cầu chỉ đọc, nhưng có thể vẫn sửa được file. Nếu code thay đổi trong lúc review, script báo lỗi và bỏ kết quả đó.
+- Lệnh test chạy bằng quyền bình thường của bạn, không trong sandbox. Claude được dặn đọc diff trước khi chạy test.
+- Phần nhận diện khóa bí mật chỉ bắt được vài dạng phổ biến.
+- Brief, log và báo cáo nằm trong `~/.delegate/runs`, có thể chứa một phần code của bạn. Gỡ plugin không xóa thư mục này.
+
+## Tùy chỉnh bằng biến môi trường
+
+| Biến | Ý nghĩa | Mặc định |
+|---|---|---|
+| `DELEGATE_CODEX`, `DELEGATE_AGY` | Đường dẫn đầy đủ tới CLI | Tự tìm |
+| `DELEGATE_MODEL` | Model của Codex | Theo `config.toml` của Codex |
+| `DELEGATE_WT` | Nơi đặt worktree | `~/.delegate/worktrees` |
+| `DELEGATE_RUNS` | Nơi lưu log | `~/.delegate/runs` |
+| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeout, tính bằng mili giây | 600000, 300000, 600000 |
+
+## Phát triển
+
+```bash
+npm test                              # dùng agent giả, không tốn quota
+claude plugin validate --strict .
+```
+
+Báo lỗi hoặc góp ý: mở issue, kèm kết quả của lệnh `doctor` (nhớ xóa tên người dùng trong đường dẫn) và nội dung dòng `STOP`.
+
+## Giấy phép
+
+[MIT](LICENSE). Dự án cá nhân, không liên kết với Anthropic, OpenAI hay Google.

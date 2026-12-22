@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { test as base } from 'node:test';
+import { sleep, startTool, tempDir, world } from './helpers.mjs';
+
+const test = (name, fn) => base(name, { concurrency: true, timeout: 60_000 }, fn);
+const FILE = 'src/số điện.js';
+
+test('a full run: write, one fix, reviews, checks, commit', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const s = w.start();
+  assert.equal(s.code, 0, s.err);
+  const { id, workdir, branch } = s.json;
+  assert.ok(!fs.existsSync(path.join(workdir, '.env')), 'the worktree must not contain .env');
+
+  const first = w.run('write', id);
+  assert.equal(first.code, 0, first.err);
+  assert.deepEqual(first.json.changed, [{ status: 'A', file: FILE }]);
+  assert.equal(JSON.parse(fs.readFileSync(`${w.modeFile}.env`)).MY_API_KEY, undefined);
+
+  assert.match(w.run('write', id).err, /--findings/);
+  const findings = path.join(w.dir, 'findings.json');
+  fs.writeFileSync(findings, '[{"problem":"FIXME-X"}]');
+  assert.equal(w.run('write', id, '--findings', findings).code, 0);
+  assert.match(fs.readFileSync(`${w.modeFile}.input`, 'utf8'), /FIXME-X/);
+  assert.match(w.run('write', id, '--findings', findings).err, /Round limit/);
+
+  const r = w.run('review', id);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.json.findings.length, 5);
+  assert.equal(r.json.dropped, 2);
+  assert.equal(r.json.findings[0].severity, 'blocker');
+  assert.equal(r.json.findings[1].inDiff, true);
+  assert.equal(w.run('review', id).code, 0);
+  assert.match(w.run('review', id).err, /Review limit/);
+
+  assert.match(w.run('commit', id, '-m', 'x').err, /checks have not passed/);
+  assert.equal(w.run('check', id).json.pass, true);
+  fs.appendFileSync(path.join(workdir, 'src/a.js'), '2\n');
+  assert.match(w.run('commit', id, '-m', 'x').err, /checks have not passed/);
+  assert.equal(w.run('check', id).code, 0);
+  const c = w.run('commit', id, '-m', 'feat');
+  assert.equal(c.code, 0, c.err);
+  assert.equal(w.git(w.repo, 'log', '--oneline', 'main').split('\n').length, 1);
+  assert.equal(w.git(w.repo, 'status', '--porcelain'), '');
+
+  const next = w.start();
+  assert.equal(next.code, 0, next.err);
+  assert.equal(next.json.workdir, workdir);
+  assert.notEqual(next.json.branch, branch);
+});
+
+test('unfinished work in the worktree is never overwritten', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const s = w.start();
+  w.run('write', s.json.id);
+  assert.match(w.start().err, /uncommitted work/);
+  assert.ok(fs.existsSync(path.join(s.json.workdir, FILE)));
+});
+
+for (const [mode, reason] of [['env', /secret file/], ['outside', /outside the allowed/], ['mig', /existing migration/]]) {
+  test(`scope: ${mode} changes are refused`, (t) => {
+    const w = world(t);
+    w.mode(mode);
+    const { id } = w.start().json;
+    const r = w.run('write', id);
+    assert.equal(r.code, 3, r.err);
+    assert.match(r.json.violations.join(), reason);
+    assert.match(w.run('commit', id, '-m', 'x').err, /Refusing/);
+    assert.match(w.run('review', id).err, /Not sent/);
+  });
+}
+
+test('a diff that contains a key is not sent for review', (t) => {
+  const w = world(t);
+  w.mode('secret');
+  const { id } = w.start().json;
+  w.run('write', id);
+  assert.match(w.run('review', id).err, /contains a secret/);
+});
+
+for (const [mode, reason] of [['crash', /exit 7/], ['badjson', /valid JSON/]]) {
+  test(`worker failure: ${mode}`, (t) => {
+    const w = world(t);
+    w.mode(mode);
+    const r = w.run('write', w.start().json.id);
+    assert.equal(r.code, 2);
+    assert.match(r.err, reason);
+  });
+}
+
+test('a timeout stops the worker and everything it started', async (t) => {
+  const w = world(t);
+  w.mode('hang');
+  w.env.DELEGATE_WRITE_MS = '3000';
+  const r = w.run('write', w.start().json.id);
+  assert.match(r.err, /time limit/);
+  await sleep(300);
+  assert.throws(() => process.kill(Number(fs.readFileSync(`${w.modeFile}.pid`)), 0));
+  assert.deepEqual(fs.readdirSync(w.env.DELEGATE_RUNS).filter((n) => n.endsWith('.lock')), []);
+});
+
+test('a failing check is reported and blocks the commit', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const { id } = w.start({ checks: [{ cmd: 'node -e "console.log(\'BOOM\');process.exit(1)"' }] }).json;
+  w.run('write', id);
+  const c = w.run('check', id);
+  assert.equal(c.code, 4);
+  assert.match(c.json.results[0].tail, /BOOM/);
+  assert.match(w.run('commit', id, '-m', 'x').err, /checks/);
+});
+
+test('reviewing local changes includes new files and leaves the repository alone', (t) => {
+  const w = world(t);
+  w.mode('good');
+  w.write('src/new.js', 'n\n');
+  w.append('src/a.js', 'z\n');
+  const before = w.git(w.repo, 'status', '--porcelain');
+  const r = w.run('review', '--goal', 'x');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(w.git(w.repo, 'status', '--porcelain'), before);
+  const input = fs.readFileSync(`${w.modeFile}.input`, 'utf8');
+  assert.match(input, /new\.js/);
+  assert.doesNotMatch(input, /REAL=1/);
+});
+
+for (const [mode, reason] of [['obj', null], ['text', null], ['quota', /quota reached/], ['empty', /no answer/], ['signin', /not signed in/], ['write', /Files changed/]]) {
+  test(`agy reviewer: ${mode}`, (t) => {
+    const w = world(t);
+    w.env.FAKE_AGY = mode;
+    w.append('src/a.js', 'z\n');
+    const r = w.run('review', '--by', 'agy');
+    if (reason) {
+      assert.equal(r.code, 2);
+      assert.match(r.err, reason);
+    } else {
+      assert.equal(r.code, 0, r.err);
+      assert.equal(r.json.findings[0].inDiff, true);
+    }
+  });
+}
+
+test('bad input is refused', (t) => {
+  const w = world(t);
+  assert.match(w.start({ allowed: [] }).err, /allowed/);
+  assert.match(w.run('write', '..').err, /invalid run id/);
+  assert.match(w.run('write', 'nope').err, /No such run/);
+  assert.match(w.run('start', '--zzz', '1').err, /Unknown option/);
+});
+
+test('Codex is found on PATH, and only its own key is passed on', (t) => {
+  const w = world(t);
+  w.mode('good');
+  // npm layout on Windows; a plain executable elsewhere.
+  const bin = path.join(w.dir, 'bin');
+  const fake = fs.readFileSync(w.env.DELEGATE_CODEX, 'utf8');
+  if (process.platform === 'win32') {
+    const js = path.join(bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    fs.mkdirSync(path.dirname(js), { recursive: true });
+    fs.writeFileSync(path.join(bin, 'node_modules', '@openai', 'codex', 'package.json'), '{"type":"module"}');
+    fs.writeFileSync(js, fake);
+    fs.writeFileSync(path.join(bin, 'codex.cmd'), '');
+  } else {
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'codex.mjs'), fake);
+    fs.writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${bin}/codex.mjs" "$@"\n`, { mode: 0o755 });
+  }
+  delete w.env.DELEGATE_CODEX;
+  const key = Object.keys(w.env).find((k) => k.toUpperCase() === 'PATH');
+  w.env[key] = bin + path.delimiter + w.env[key];
+  w.env.CODEX_API_KEY = 'codex-only';
+  const r = w.run('write', w.start().json.id);
+  assert.equal(r.code, 0, r.err);
+  const seen = JSON.parse(fs.readFileSync(`${w.modeFile}.env`));
+  assert.equal(seen.CODEX_API_KEY, 'codex-only');
+  assert.equal(seen.MY_API_KEY, undefined);
+});
+
+test('watch follows new output and new runs', async (t) => {
+  const runs = tempDir(t);
+  const child = startTool(['watch'], { ...process.env, DELEGATE_RUNS: runs });
+  t.after(() => child.kill());
+  let out = '';
+  child.stdout.on('data', (x) => { out += x; });
+  const until = async (pattern) => {
+    for (let i = 0; i < 100 && !pattern.test(out); i++) await sleep(100);
+    assert.match(out, pattern);
+  };
+  const makeRun = (id, goal) => {
+    const dir = path.join(runs, id);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'brief.json'), JSON.stringify({ goal }));
+    fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify({ id, log: [] }));
+    return dir;
+  };
+  const says = (text) => Buffer.from(`${JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } })}\n`);
+  await until(/No run yet/);
+  const events = path.join(makeRun('2026-a', 'first'), 'write-1.events.jsonl');
+  fs.writeFileSync(events, says('xin chào'));
+  await until(/says: xin chào/);
+  const line = says('số điện');
+  fs.appendFileSync(events, line.subarray(0, 62)); // stops inside a character
+  await sleep(1200);
+  assert.doesNotMatch(out, /điện/);
+  fs.appendFileSync(events, line.subarray(62));
+  await until(/says: số điện/);
+  fs.writeFileSync(path.join(makeRun('2026-b', 'second'), 'review-1-agy.prompt.md'), 'x');
+  await until(/second[\s\S]*\[agy\] reviewing/);
+  assert.equal(out.match(/xin chào/g).length, 1);
+});

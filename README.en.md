@@ -1,0 +1,93 @@
+# delegate-skill
+
+[Tiếng Việt](README.md)
+
+A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or reviews the code**, and Antigravity can add a second review for high-risk changes. The writer works in its own git worktree, so the folder you have open is not touched.
+
+```text
+/delegate:task Validate phone numbers in the sign-up form, with tests
+```
+
+> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only been tested with a fake agent; no real review has completed yet. Read the diff before you agree to a commit.
+
+## Why this plugin
+
+The limits are in the script, not in a prompt, so an agent cannot relax them:
+
+- At most 2 writes (one write and one fix) and 2 reviews per task.
+- Timeouts: 10 minutes to write, 5 to review, 10 for each test command.
+- No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
+- If the task lists test commands, no commit unless they passed on exactly the current code.
+- There is no push, merge or delete command.
+
+## Similar tools
+
+- [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc): OpenAI's official plugin. A good fit if you only want to call Codex from Claude Code.
+- [amElnagdy/delegate-skills](https://github.com/amElnagdy/delegate-skills): a separate project, not related to this one. It supports many more CLIs and splits work into lanes.
+
+This repository is smaller and sticks to one fixed workflow with the limits above.
+
+## Requirements
+
+- [Claude Code](https://code.claude.com)
+- Node.js 22.5 or newer, and Git
+- Codex, signed in: the Codex CLI, or the ChatGPT/Codex extension for VS Code
+- Optional: the Antigravity CLI (`agy`), signed in
+
+## Install
+
+In Claude Code:
+
+```text
+/plugin marketplace add Ductri2006/delegate-skill
+/plugin install delegate@ductri-delegate
+```
+
+To try it without installing, download the repository and run `claude --plugin-dir <repository folder>`.
+
+## Use
+
+Claude picks a mode. You can also name one at the end of your request.
+
+| Mode | When | Who does what |
+|---|---|---|
+| `solo` | Small edits, UI, docs | Claude does it |
+| `review` | Medium changes with tricky logic | Claude writes, Codex reviews |
+| `build` | Longer work with a clear scope and tests | Codex writes, Claude reviews |
+| `full` | Permissions, migrations, security | Codex writes, Antigravity reviews, then Claude reviews |
+
+The project must be a git repository with at least one commit. The worktree starts from the last commit, so uncommitted changes are not in it. Neither are ignored files such as `.env`, so tests that need `.env` may fail.
+
+**Watching the agents:** when a `build` starts, Claude gives you a `watch` command to paste into another terminal. Codex shows each step; `agy` only reports when it is done.
+
+## Privacy and safety
+
+- Your code and the task description go to OpenAI, and to Google if you use `agy`. Usage counts against your own accounts. Do not use this on code you are not allowed to share.
+- Codex runs in a sandbox and can only write to the worktree and a private temporary folder. **It can still read other files on your computer.** Only the prompt tells it not to open `.env` files.
+- `agy` is asked to only read, but it may still be able to edit files. If the code changes during a review, the script reports it and discards the result.
+- Test commands run with your normal permissions, not in a sandbox. Claude is told to read the diff before running them.
+- Secret detection only catches a few common key formats.
+- Briefs, logs and reports are kept in `~/.delegate/runs` and may contain parts of your code. Uninstalling the plugin does not delete that folder.
+
+## Settings (environment variables)
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `DELEGATE_CODEX`, `DELEGATE_AGY` | Full path to the CLI | Found automatically |
+| `DELEGATE_MODEL` | Codex model | From your Codex `config.toml` |
+| `DELEGATE_WT` | Where worktrees go | `~/.delegate/worktrees` |
+| `DELEGATE_RUNS` | Where logs go | `~/.delegate/runs` |
+| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeouts in milliseconds | 600000, 300000, 600000 |
+
+## Development
+
+```bash
+npm test                              # uses fake agents, no quota needed
+claude plugin validate --strict .
+```
+
+To report a problem, open an issue with the output of `doctor` (remove your user name from the paths) and the `STOP` line.
+
+## License
+
+[MIT](LICENSE). A personal project, not affiliated with Anthropic, OpenAI or Google.

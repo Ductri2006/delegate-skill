@@ -1,0 +1,9 @@
+{
+  "name": "delegate-skill",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22.5" },
+  "scripts": { "test": "node --test test/delegate.test.mjs" }
+}

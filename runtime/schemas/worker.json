@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "summary", "tests_run", "open_questions"],
+  "properties": {
+    "status": { "type": "string", "enum": ["done", "blocked"] },
+    "summary": { "type": "string", "description": "At most 5 short sentences: what changed and why." },
+    "tests_run": { "type": "array", "items": { "type": "string" }, "description": "Exact commands run and their result." },
+    "open_questions": { "type": "array", "items": { "type": "string" } }
+  }
+}

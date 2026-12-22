@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["findings"],
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "file", "line", "problem", "scenario", "fix"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor"] },
+          "file": { "type": "string", "description": "Path relative to the repository root." },
+          "line": { "type": "integer" },
+          "problem": { "type": "string", "description": "One sentence." },
+          "scenario": { "type": "string", "description": "Concrete input or state, and the wrong result it causes." },
+          "fix": { "type": "string", "description": "Smallest fix, one or two sentences." }
+        }
+      }
+    }
+  }
+}
