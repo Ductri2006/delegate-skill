@@ -36,12 +36,16 @@ Repo này nhỏ hơn, tập trung vào một quy trình cố định với các 
 
 ## Cài đặt
 
-Gõ trong Claude Code:
+Chạy trong terminal:
 
-```text
-/plugin marketplace add Ductri2006/delegate-skill
-/plugin install delegate@ductri-delegate
+```bash
+claude plugin marketplace add Ductri2006/delegate-skill
+claude plugin install delegate@ductri-delegate
 ```
+
+Sau đó mở một phiên Claude Code mới và gõ `/delegate:task`.
+
+Nếu dùng Claude Code trong terminal, bạn cũng có thể gõ `/plugin marketplace add ...` và `/plugin install ...` ngay trong đó. Khung chat trong VS Code không nhận hai lệnh này: hãy dùng terminal như trên, hoặc gửi riêng `/plugin` để mở màn hình quản lý plugin.
 
 Muốn dùng thử mà không cài, tải repo về rồi chạy `claude --plugin-dir <thư mục repo>`.
 

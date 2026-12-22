@@ -36,12 +36,16 @@ This repository is smaller and sticks to one fixed workflow with the limits abov
 
 ## Install
 
-In Claude Code:
+Run in a terminal:
 
-```text
-/plugin marketplace add Ductri2006/delegate-skill
-/plugin install delegate@ductri-delegate
+```bash
+claude plugin marketplace add Ductri2006/delegate-skill
+claude plugin install delegate@ductri-delegate
 ```
+
+Then open a new Claude Code session and type `/delegate:task`.
+
+If you use Claude Code in a terminal, you can also type `/plugin marketplace add ...` and `/plugin install ...` there. The VS Code chat panel does not accept those two commands: use the terminal as above, or send `/plugin` on its own to open the plugin manager.
 
 To try it without installing, download the repository and run `claude --plugin-dir <repository folder>`.
 
