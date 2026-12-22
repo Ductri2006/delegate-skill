@@ -126,7 +126,8 @@ let running = null;
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { if (running) killTree(running); process.exit(130); });
 // Output goes straight to files, so a chatty agent never lands in Claude's context.
 function run(cmd, args, { cwd, input = '', ms, out, err, env, shell = false }) {
-  if (/\.m?js$/.test(cmd)) { args = [cmd, ...args]; cmd = process.execPath; }
+  // Not for shell commands: a check such as "node a.test.js" also ends in .js.
+  if (!shell && /\.m?js$/.test(cmd)) { args = [cmd, ...args]; cmd = process.execPath; }
   return new Promise((resolve) => {
     const started = Date.now();
     const fds = [fs.openSync(out, 'w'), fs.openSync(err, 'w')];

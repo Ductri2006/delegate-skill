@@ -114,6 +114,32 @@ test('a failing check is reported and blocks the commit', (t) => {
   assert.match(w.run('commit', id, '-m', 'x').err, /checks/);
 });
 
+test('a check whose command ends in .js or .mjs is run as a command', (t) => {
+  const w = world(t);
+  w.write('t/a.js', 'process.exit(0)\n');
+  w.write('t/b.mjs', 'process.exit(3)\n');
+  w.git(w.repo, 'add', '.');
+  w.git(w.repo, 'commit', '-qm', 'tests');
+  const c = w.run('check', w.start({ checks: [{ cmd: 'node t/a.js' }, { cmd: 'node t/b.mjs' }] }).json.id);
+  assert.deepEqual(c.json.results.map((r) => r.exit), [0, 3]);
+});
+
+test('an existing test can be locked while new ones are allowed', (t) => {
+  const w = world(t);
+  w.write('test/old.test.js', '1\n');
+  w.git(w.repo, 'add', '.');
+  w.git(w.repo, 'commit', '-qm', 'tests');
+  const { id, workdir } = w.start({ allowed: ['test/**'], forbidden: ['test/old.test.js'] }).json;
+  fs.writeFileSync(path.join(workdir, 'test/new.test.js'), '2\n');
+  assert.equal(w.run('check', id).json.pass, true);
+  fs.writeFileSync(path.join(workdir, 'test/old.test.js'), '');
+  assert.equal(w.run('check', id).json.pass, true);
+  assert.match(w.run('commit', id, '-m', 'x').err, /old\.test\.js: forbidden/);
+  w.git(workdir, 'checkout', '--', 'test/old.test.js');
+  assert.equal(w.run('check', id).json.pass, true);
+  assert.equal(w.run('commit', id, '-m', 'x').code, 0);
+});
+
 test('reviewing local changes includes new files and leaves the repository alone', (t) => {
   const w = world(t);
   w.mode('good');

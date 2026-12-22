@@ -20,6 +20,8 @@ Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong p
 - Nếu việc có khai báo lệnh test, không commit khi test chưa pass trên đúng phiên bản code hiện tại.
 - Không có lệnh push, merge hay xóa.
 
+Claude cũng được dặn khóa các test có sẵn khi giao việc, và chạy thêm test của phần code đang dùng chỗ sắp sửa. Đây là lời dặn, script không ép Claude làm; nhưng test nào đã khóa thì script không cho commit nếu nó bị sửa.
+
 ## Công cụ tương tự
 
 - [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc): plugin chính thức của OpenAI, hợp nếu bạn chỉ cần gọi Codex từ Claude Code.

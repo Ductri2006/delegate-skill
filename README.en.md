@@ -20,6 +20,8 @@ The script checks the limits below instead of only asking for them in a prompt, 
 - If the task lists test commands, no commit unless they passed on exactly the current code.
 - There is no push, merge or delete command.
 
+Claude is also told to lock the existing tests when it writes the task, and to run the tests of the code that uses what will change. The script does not force Claude to do this, but once a test is locked, it refuses a commit that changes it.
+
 ## Similar tools
 
 - [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc): OpenAI's official plugin. A good fit if you only want to call Codex from Claude Code.
