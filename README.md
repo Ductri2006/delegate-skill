@@ -8,7 +8,7 @@ Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex v
 /delegate:task Thêm kiểm tra số điện thoại ở form đăng ký, có test
 ```
 
-> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới thử bằng agent giả lập, chưa có lần review thật nào thành công. Hãy xem kỹ diff trước khi đồng ý commit.
+> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới có hai lượt review thật, đều trên code không có lỗi, nên chưa rõ nó bắt lỗi tốt đến đâu. Nó cũng hay báo hết quota; khi đó một agent Claude khác review thay. Hãy xem kỹ diff trước khi đồng ý commit.
 
 ## Nguyên tắc làm việc
 
@@ -19,20 +19,20 @@ Khi Codex viết code (chế độ `build` và `full`), một việc chỉ đư�
 | 1 | **Biết thế nào là xong trước khi làm.** Mỗi việc có ít nhất một tiêu chí mà test hoặc một dòng code chứng minh được. | Không cho bắt đầu |
 | 2 | **Giao việc rõ ràng.** Bản giao việc ghi file nào được sửa, test nào bị khóa và lệnh test nào phải chạy. | Sửa ngoài phạm vi: không cho commit |
 | 3 | **Test phải đạt trên đúng code hiện tại.** Code đổi sau khi test thì phải test lại. | Không cho commit |
-| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full` có thêm Antigravity. | Code đổi sau lượt review của Codex hoặc Antigravity: cảnh báo để bạn quyết định |
+| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full` phải có thêm người review thứ hai: Antigravity, hoặc một agent Claude khác nếu Antigravity không dùng được. | `full`: không cho commit khi người review thứ hai chưa xem đúng bản code cuối. `build`: chỉ dựa vào lời dặn |
 | 5 | **Mỗi tiêu chí phải có bằng chứng.** Bằng chứng là tên test hoặc dòng code, ghi cho đúng bản code hiện tại. | Thiếu một mục cũng không cho commit |
 
 Qua đủ 5 bước, Claude báo cáo cho bạn và chỉ commit khi bạn đồng ý. Hãy đọc kỹ báo cáo đó, vì script có những điều không kiểm tra được:
 
 - Script không biết bằng chứng đúng hay sai, chỉ biết có đủ hay không.
-- Bước 4 chủ yếu dựa vào lời dặn. Script không biết Claude có đọc diff hay chưa, và không chặn nếu thiếu lượt review của Antigravity.
+- Script không biết Claude có đọc diff hay chưa. Ở `full`, Claude là bên bật điều kiện phải có người review thứ hai. Khi agent Claude review thay Antigravity, script chỉ ghi nhận kết quả Claude đưa. Báo cáo cần nêu tên người review thứ hai; nếu không thấy, hãy hỏi lại.
 - Nếu việc không khai báo lệnh test, script chỉ cảnh báo.
 
 ## Vì sao có plugin này
 
 Các điều kiện chặn ở trên và giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy. Các điều kiện trước khi commit áp dụng cho chế độ `build` và `full`; ở `solo` và `review`, Claude sửa thẳng trong thư mục bạn đang mở.
 
-- Tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review cho mỗi việc.
+- Mỗi việc tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review của Codex hoặc Antigravity.
 - Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
 - Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
 - Không có lệnh push, merge hay xóa.
@@ -92,7 +92,7 @@ Claude tự chọn chế độ. Bạn cũng có thể ghi tên chế độ vào 
 | `solo` | Sửa nhỏ, UI, docs | Claude tự làm |
 | `review` | Sửa vừa, dễ sai logic | Claude viết, Codex review |
 | `build` | Việc dài, phạm vi rõ, có test | Codex viết, Claude review |
-| `full` | Phân quyền, migration, bảo mật | Codex viết, Antigravity review, rồi Claude review |
+| `full` | Phân quyền, migration, bảo mật | Codex viết, Claude và Antigravity cùng review |
 
 Một việc `build` diễn ra như sau:
 
@@ -102,7 +102,7 @@ Một việc `build` diễn ra như sau:
 4. Claude báo cáo: đã đổi gì, kết quả test, và bằng chứng cho từng tiêu chí. Ví dụ: "Phần trăm âm thì báo lỗi: `discount.js:3`, test 'rejects negative discounts'".
 5. Bạn đồng ý thì Claude mới commit.
 
-Chế độ `full` thêm một lượt review của Antigravity ở bước 3.
+Chế độ `full` thêm người review thứ hai ở bước 3. Code sửa sau lượt review đó thì phải review lại mới commit được.
 
 **Lấy code về nhánh của bạn:** commit nằm trên nhánh riêng tên `delegate/<mã việc>`, chưa có trong nhánh bạn đang làm. Bạn có thể nhờ Claude ghép, hoặc tự làm:
 

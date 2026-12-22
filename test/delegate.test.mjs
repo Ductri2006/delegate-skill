@@ -162,6 +162,48 @@ test('a commit needs evidence for every done item on the current code', (t) => {
   assert.equal(w.run('commit', id, '-m', 'x').code, 0);
 });
 
+test('a task that needs a second review is not committed without one on the final code', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const s = w.start({ secondReview: true }).json;
+  const { id, workdir } = s;
+  assert.equal(s.secondReview, true);
+  const edit = () => { fs.appendFileSync(path.join(workdir, 'src/a.js'), '2\n'); w.run('check', id); };
+  const refused = () => {
+    const p = w.prove(id);
+    assert.match(p.json.warnings.join(), /needs a second review/);
+    assert.match(w.run('commit', id, '-m', 'x').err, /needs a second review/);
+    return p.json.review;
+  };
+  w.run('write', id);
+  w.run('check', id);
+  assert.equal(refused(), null);
+  w.env.FAKE_AGY = 'quota';
+  assert.match(w.run('review', id, '--by', 'agy').err, /quota/);
+  assert.equal(refused(), null);
+
+  w.env.FAKE_AGY = '';
+  assert.equal(w.run('review', id, '--by', 'agy').code, 0);
+  assert.deepEqual(w.prove(id).json.review, { by: 'agy', current: true });
+  edit();
+  assert.deepEqual(refused(), { by: 'agy', current: false });
+  assert.match(w.run('review', id, '--by', 'agy').err, /Review limit/);
+
+  const findings = path.join(w.dir, 'f.json');
+  assert.match(w.run('review', id, '--by', 'claude').err, /needs a run id and --findings/);
+  assert.match(w.run('review', '--by', 'claude', '--findings', findings).err, /needs a run id and --findings/);
+  fs.writeFileSync(findings, '{"findings":[]}');
+  assert.match(w.run('review', id, '--by', 'claude', '--findings', findings).err, /JSON array/);
+  refused();
+  fs.writeFileSync(findings, '[]');
+  assert.equal(w.run('review', id, '--by', 'claude', '--findings', findings).json.recorded, 0);
+  edit();
+  refused();
+  w.run('review', id, '--by', 'claude', '--findings', findings);
+  assert.deepEqual(w.prove(id).json, { id, items: [{ done: 'it works', evidence: 'src/a.js:1' }], review: { by: 'claude', current: true }, warnings: [] });
+  assert.equal(w.run('commit', id, '-m', 'x').code, 0);
+});
+
 test('a run without checks can be committed, with a warning', (t) => {
   const w = world(t);
   w.mode('good');
@@ -206,6 +248,8 @@ test('bad input is refused', (t) => {
   const w = world(t);
   assert.match(w.start({ allowed: [] }).err, /allowed/);
   for (const done of [undefined, [], ['  '], [1]]) assert.match(w.start({ done }).err, /done/);
+  assert.match(w.start({ secondReview: 'yes' }).err, /secondReview/);
+  assert.match(w.run('review', '--by', 'x').err, /--by must be/);
   assert.match(w.run('write', '..').err, /invalid run id/);
   assert.match(w.run('write', 'nope').err, /No such run/);
   assert.match(w.run('start', '--zzz', '1').err, /Unknown option/);
@@ -262,7 +306,7 @@ test('the skill folder works on its own', (t) => {
   fs.cpSync(SKILL, copy, { recursive: true });
   const text = fs.readFileSync(path.join(copy, 'SKILL.md'), 'utf8');
   assert.doesNotMatch(text, /CLAUDE_PLUGIN_ROOT/);
-  const used = [...text.matchAll(/\$\{CLAUDE_SKILL_DIR\}\/([^"\s]+)/g)].map((m) => m[1]);
+  const used = [...text.matchAll(/\$\{CLAUDE_SKILL_DIR\}\/([^"`\s]+)/g)].map((m) => m[1]);
   assert.ok(used.length > 0);
   for (const file of used) assert.ok(fs.existsSync(path.join(copy, file)), file);
   w.tool = path.join(copy, used[0]);

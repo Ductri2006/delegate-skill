@@ -8,7 +8,7 @@ A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or 
 /delegate:task Validate phone numbers in the sign-up form, with tests
 ```
 
-> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only been tested with a fake agent; no real review has completed yet. Read the diff before you agree to a commit.
+> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has completed two real reviews, both on code without defects, so it is not clear yet how well it finds them. It also often reports that its quota is used up; another Claude agent then reviews instead. Read the diff before you agree to a commit.
 
 ## Working principles
 
@@ -19,20 +19,20 @@ When Codex writes the code (the `build` and `full` modes), a task only counts as
 | 1 | **Know what "done" means before starting.** Every task has at least one item that a test or a line of code can prove. | The task cannot start |
 | 2 | **Hand over a clear task.** It says which files may change, which tests are locked, and which tests must run. | Changes outside the scope: no commit |
 | 3 | **Tests must pass on exactly the current code.** If the code changes after the tests, they run again. | No commit |
-| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. In `full`, Antigravity reviews it too. | Code changed after a review by Codex or Antigravity: a warning, and you decide |
+| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. `full` also needs a second reviewer: Antigravity, or another Claude agent when Antigravity is not available. | `full`: no commit until the second reviewer has seen the final code. `build`: relies on instructions only |
 | 5 | **Every item needs evidence.** That is the name of a test or a line of code, recorded for the current code. | No commit if even one item is missing |
 
 After all 5 steps, Claude reports to you and commits only when you agree. Read that report closely, because there are things the script cannot check:
 
 - It knows whether evidence is there, not whether it is true.
-- Step 4 mostly relies on instructions. The script cannot tell whether Claude read the diff, and it does not refuse a commit when the Antigravity review is missing.
+- It cannot tell whether Claude read the diff. In `full`, Claude is the one who turns on the second-review requirement. When a Claude agent reviews in place of Antigravity, the script only records the result Claude gives it. The report should name the second reviewer; if it does not, ask.
 - If a task lists no test commands, you only get a warning.
 
 ## Why this plugin
 
 The script checks the refusals above and the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run. The conditions for a commit apply to the `build` and `full` modes; in `solo` and `review`, Claude edits the folder you have open.
 
-- At most 2 writes (one write and one fix) and 2 reviews per task.
+- At most 2 writes (one write and one fix) and 2 reviews by Codex or Antigravity per task.
 - Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
 - No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
 - There is no push, merge or delete command.
@@ -92,7 +92,7 @@ Claude picks a mode. You can also name one at the end of your request.
 | `solo` | Small edits, UI, docs | Claude does it |
 | `review` | Medium changes with tricky logic | Claude writes, Codex reviews |
 | `build` | Longer work with a clear scope and tests | Codex writes, Claude reviews |
-| `full` | Permissions, migrations, security | Codex writes, Antigravity reviews, then Claude reviews |
+| `full` | Permissions, migrations, security | Codex writes, Claude and Antigravity review |
 
 A `build` task goes like this:
 
@@ -102,7 +102,7 @@ A `build` task goes like this:
 4. Claude reports what changed, the test results, and the evidence for each item. For example: "A negative percent is rejected: `discount.js:3`, test 'rejects negative discounts'".
 5. Claude commits only after you agree.
 
-The `full` mode adds a review by Antigravity in step 3.
+The `full` mode adds a second reviewer in step 3. If the code changes after that review, it has to be reviewed again before a commit.
 
 **Getting the code into your branch:** the commit is on its own branch named `delegate/<task id>`, not on the branch you are working on. Ask Claude to merge it, or do it yourself:
 
