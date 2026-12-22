@@ -1,7 +1,7 @@
 {
   "name": "delegate",
   "displayName": "Delegate",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Claude leads and reviews, Codex writes or reviews in a separate git worktree, with hard limits on rounds, time and files.",
   "author": { "name": "Ductri2006", "url": "https://github.com/Ductri2006" },
   "homepage": "https://github.com/Ductri2006/delegate-skill",

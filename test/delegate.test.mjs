@@ -41,6 +41,7 @@ test('a full run: write, one fix, reviews, checks, commit', (t) => {
   fs.appendFileSync(path.join(workdir, 'src/a.js'), '2\n');
   assert.match(w.run('commit', id, '-m', 'x').err, /checks have not passed/);
   assert.equal(w.run('check', id).code, 0);
+  assert.deepEqual(w.prove(id).json.warnings, ['The code changed after the last review.']);
   const c = w.run('commit', id, '-m', 'feat');
   assert.equal(c.code, 0, c.err);
   assert.equal(w.git(w.repo, 'log', '--oneline', 'main').split('\n').length, 1);
@@ -137,6 +138,37 @@ test('an existing test can be locked while new ones are allowed', (t) => {
   assert.match(w.run('commit', id, '-m', 'x').err, /old\.test\.js: forbidden/);
   w.git(workdir, 'checkout', '--', 'test/old.test.js');
   assert.equal(w.run('check', id).json.pass, true);
+  assert.equal(w.prove(id).code, 0);
+  assert.equal(w.run('commit', id, '-m', 'x').code, 0);
+});
+
+test('a commit needs evidence for every done item on the current code', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const { id, workdir } = w.start({ done: ['adds the number', 'keeps the old one'] }).json;
+  w.run('write', id);
+  assert.match(w.prove(id, ['a', 'b']).json.warnings.join(), /checks have not passed/);
+  w.run('review', id);
+  w.run('check', id);
+  for (const bad of [[], ['a'], ['a', 'b', 'c'], ['a', ' '], { 1: 'a', 2: 'b' }]) assert.match(w.prove(id, bad).err, /1\. adds the number\n2\. keeps the old one/);
+  const proof = w.prove(id, ['src/a.js:1', 'not proven']);
+  assert.deepEqual(proof.json.warnings, []);
+  assert.deepEqual(proof.json.items[1], { done: 'keeps the old one', evidence: 'not proven' });
+
+  fs.appendFileSync(path.join(workdir, 'src/a.js'), '2\n');
+  w.run('check', id);
+  assert.match(w.run('commit', id, '-m', 'x').err, /no evidence/);
+  assert.match(w.prove(id, ['a', 'b']).json.warnings.join(), /after the last review/);
+  assert.equal(w.run('commit', id, '-m', 'x').code, 0);
+});
+
+test('a run without checks can be committed, with a warning', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const { id } = w.start({ checks: [] }).json;
+  w.run('write', id);
+  assert.match(w.run('commit', id, '-m', 'x').err, /no evidence/);
+  assert.match(w.prove(id).json.warnings.join(), /no test was run/);
   assert.equal(w.run('commit', id, '-m', 'x').code, 0);
 });
 
@@ -173,6 +205,7 @@ for (const [mode, reason] of [['obj', null], ['text', null], ['quota', /quota re
 test('bad input is refused', (t) => {
   const w = world(t);
   assert.match(w.start({ allowed: [] }).err, /allowed/);
+  for (const done of [undefined, [], ['  '], [1]]) assert.match(w.start({ done }).err, /done/);
   assert.match(w.run('write', '..').err, /invalid run id/);
   assert.match(w.run('write', 'nope').err, /No such run/);
   assert.match(w.run('start', '--zzz', '1').err, /Unknown option/);

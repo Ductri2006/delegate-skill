@@ -45,6 +45,8 @@ function git(cwd, args, { okCodes = [0] } = {}) {
   return r.stdout;
 }
 const zlist = (text) => text.split('\0').filter(Boolean);
+// Names the exact code a result belongs to, so any later edit makes that result out of date.
+const codeId = (snap) => crypto.createHash('sha256').update(snap.diff).digest('hex').slice(0, 16);
 
 // Changes against the base commit, including untracked files, without touching the index.
 function snapshot(cwd, base) {
@@ -182,6 +184,7 @@ function parseBrief(file) {
   for (const key of ['allowed', 'forbidden', 'done', 'checks']) {
     if (b[key] !== undefined && !Array.isArray(b[key])) stop(`brief.${key} must be an array.`);
   }
+  for (const d of b.done || []) if (typeof d !== 'string' || !d.trim()) stop('Each done item must be a text.');
   for (const c of b.checks || []) if (typeof c.cmd !== 'string' || !c.cmd) stop('Each check needs a cmd.');
   return b;
 }
@@ -270,6 +273,7 @@ function start(o) {
   const repo = path.resolve(git(o.repo || process.cwd(), ['rev-parse', '--show-toplevel']).trim());
   const brief = parseBrief(o.brief || stop('--brief <file> is required.'));
   if (!brief.allowed?.length) stop('brief.allowed must list the files the writer may change.');
+  if (!brief.done?.length) stop('brief.done needs at least one item that says how to tell the task is finished.');
   const base = git(repo, ['rev-parse', '--verify', `${o.base || 'HEAD'}^{commit}`]).trim();
   const hash = crypto.createHash('sha256').update(repo).digest('hex').slice(0, 6); // two repos can share a folder name
   const slot = path.join(SLOT_ROOT, `${path.basename(repo)}-${hash}`, 'slot1');
@@ -344,6 +348,8 @@ async function review(id, o) {
     const found = answer(res, by).findings;
     if (!Array.isArray(found)) stop(`${by} returned no findings array. See ${res.file}`);
     if (snapshot(r.state.workdir, r.state.base).diff !== snap.diff) stop('Files changed while the review ran, so its result is not reliable.');
+    r.state.reviewed = codeId(snap);
+    save(r);
     const touched = new Set(snap.files.map((f) => f.file));
     const findings = found
       .map((f) => ({ ...f, inDiff: touched.has(String(f.file).replaceAll('\\', '/')) }))
@@ -356,7 +362,7 @@ async function check(id) {
   const r = load(id);
   if (!r.brief.checks?.length) stop('The brief has no checks.');
   await locked(r, async () => {
-    const before = snapshot(r.state.workdir, r.state.base).diff;
+    const code = codeId(snapshot(r.state.workdir, r.state.base));
     const results = [];
     // One at a time, so test suites do not compete for memory or for the same build folder.
     for (const [i, c] of r.brief.checks.entries()) {
@@ -368,11 +374,31 @@ async function check(id) {
       results.push({ cmd: c.cmd, pass, exit: res.code, timedOut: res.timedOut, seconds: res.seconds, ...(pass ? {} : { tail: `${tail(out, 30)}\n${tail(err, 10)}`.trim() }) });
     }
     const pass = results.every((x) => x.pass);
-    r.state.checks = { pass, diff: before };
+    r.state.checks = { pass, code };
     save(r);
     show({ id, pass, results });
     if (!pass) process.exitCode = 4;
   });
+}
+
+// The script cannot judge whether evidence is true. It makes sure no item is skipped and says what is out of date.
+function done(id, o) {
+  const r = load(id);
+  if (r.state.kind !== 'build') stop('Only a build run has a done list.');
+  const items = r.brief.done || [];
+  const evidence = readJson(o.evidence || stop('--evidence <file> is required.'));
+  if (!Array.isArray(evidence) || evidence.length !== items.length || evidence.some((e) => typeof e !== 'string' || !e.trim())) {
+    stop(`The evidence must be a JSON array of ${items.length} texts, one for each done item, in this order:\n${items.map((d, i) => `${i + 1}. ${d}`).join('\n')}`);
+  }
+  const code = codeId(snapshot(r.state.workdir, r.state.base));
+  const { checks, reviewed } = r.state;
+  const warnings = [];
+  if (!r.brief.checks?.length) warnings.push('The brief has no checks, so no test was run.');
+  else if (!checks?.pass || checks.code !== code) warnings.push('The checks have not passed on the current code.');
+  if (reviewed && reviewed !== code) warnings.push('The code changed after the last review.');
+  r.state.proof = { code, items: items.map((d, i) => ({ done: d, evidence: evidence[i] })) };
+  save(r);
+  show({ id, items: r.state.proof.items, warnings });
 }
 
 function commit(id, o) {
@@ -385,7 +411,8 @@ function commit(id, o) {
   const bad = violations(snap.files, r.brief);
   if (bad.length) stop(`Refusing to commit:\n${bad.join('\n')}`);
   if (SECRET_TEXT.test(snap.diff)) stop('Refusing to commit: the diff looks like it contains a secret.');
-  if (r.brief.checks?.length && !(r.state.checks?.pass && r.state.checks.diff === snap.diff)) stop('Refusing to commit: checks have not passed on the current code.');
+  if (r.brief.checks?.length && !(r.state.checks?.pass && r.state.checks.code === codeId(snap))) stop('Refusing to commit: checks have not passed on the current code.');
+  if (r.state.proof?.code !== codeId(snap)) stop('Refusing to commit: there is no evidence for the done items on the current code. Run "done" first.');
   git(slot, ['add', '--', ...snap.files.map((f) => f.file)]);
   git(slot, ['commit', '--quiet', '-m', o.message]);
   show({ id, branch: r.state.branch, commit: git(slot, ['rev-parse', '--short', 'HEAD']).trim() });
@@ -393,8 +420,7 @@ function commit(id, o) {
 
 function status(id) {
   if (id) {
-    const { state } = load(id);
-    return show({ ...state, checks: state.checks && { pass: state.checks.pass } });
+    return show(load(id).state);
   }
   const ids = fs.existsSync(RUNS) ? fs.readdirSync(RUNS).filter((n) => fs.existsSync(path.join(RUNS, n, 'state.json'))) : [];
   return show(ids.sort().slice(-10).map((n) => { const { state: s, brief } = load(n); return { id: n, kind: s.kind, writes: s.writes, reviews: s.reviews, checks: s.checks?.pass ?? null, goal: brief.goal.slice(0, 80) }; }));
@@ -473,6 +499,7 @@ const USAGE = `delegate.mjs doctor
   review <id> [--by codex|agy]                        read-only review of a run
   review --repo <dir> [--base <ref>] [--goal <text>]  read-only review of your own changes
   check  <id>                                         run the brief's checks
+  done   <id> --evidence <file>                       record what proves each done item
   commit <id> -m <message>                            commit on the run's own branch
   status [<id>]
   watch  [<id>]                                       follow a run live`;
@@ -485,14 +512,14 @@ async function main() {
   for (let i = 0; i < rest.length; i++) {
     if (rest[i].startsWith('-')) {
       const key = rest[i] === '-m' ? 'message' : rest[i].replace(/^--/, '');
-      if (!['repo', 'brief', 'base', 'findings', 'effort', 'by', 'goal', 'message'].includes(key)) stop(`Unknown option ${rest[i]}`);
+      if (!['repo', 'brief', 'base', 'findings', 'effort', 'by', 'goal', 'message', 'evidence'].includes(key)) stop(`Unknown option ${rest[i]}`);
       o[key] = rest[++i] ?? stop(`${rest[i - 1]} needs a value.`);
     } else if (id) stop(`Unexpected argument ${rest[i]}`);
     else id = rest[i];
   }
   if (o.effort && !['low', 'medium', 'high'].includes(o.effort)) stop('--effort must be low, medium or high.');
   fs.mkdirSync(RUNS, { recursive: true });
-  const commands = { start: () => start(o), write: () => write(id, o), review: () => review(id, o), check: () => check(id), commit: () => commit(id, o), status: () => status(id), watch: () => watch(id), doctor };
+  const commands = { start: () => start(o), write: () => write(id, o), review: () => review(id, o), check: () => check(id), done: () => done(id, o), commit: () => commit(id, o), status: () => status(id), watch: () => watch(id), doctor };
   if (!commands[cmd]) { console.log(USAGE); process.exitCode = cmd ? 1 : 0; return; }
   await commands[cmd]();
 }

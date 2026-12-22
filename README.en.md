@@ -18,6 +18,7 @@ The script checks the limits below instead of only asking for them in a prompt, 
 - Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
 - No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
 - If the task lists test commands, no commit unless they passed on exactly the current code.
+- Every task needs a definition of done, and there is no commit until each item has evidence recorded for the current code. The script cannot tell whether that evidence is true, so read the list Claude shows you before you agree.
 - There is no push, merge or delete command.
 
 Claude is also told to lock the existing tests when it writes the task, and to run the tests of the code that uses what will change. The script does not force Claude to do this, but once a test is locked, it refuses a commit that changes it.

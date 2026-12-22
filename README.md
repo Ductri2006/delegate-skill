@@ -18,6 +18,7 @@ Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong p
 - Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
 - Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
 - Nếu việc có khai báo lệnh test, không commit khi test chưa pass trên đúng phiên bản code hiện tại.
+- Mỗi việc phải có tiêu chí hoàn thành. Không commit khi còn tiêu chí chưa ghi bằng chứng cho phiên bản code hiện tại. Script không biết bằng chứng đúng hay sai, nên bạn hãy đọc danh sách Claude đưa trước khi đồng ý.
 - Không có lệnh push, merge hay xóa.
 
 Claude cũng được dặn khóa các test có sẵn khi giao việc, và chạy thêm test của phần code đang dùng chỗ sắp sửa. Đây là lời dặn, script không ép Claude làm; nhưng test nào đã khóa thì script không cho commit nếu nó bị sửa.

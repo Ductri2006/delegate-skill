@@ -59,10 +59,15 @@ export function world(t) {
   };
   const start = (brief = {}) => {
     const file = path.join(dir, 'brief.json');
-    fs.writeFileSync(file, JSON.stringify({ goal: 'g', allowed: ['src/**', 'db/**'], checks: [{ cmd: 'node -e "process.exit(0)"' }], ...brief }));
+    fs.writeFileSync(file, JSON.stringify({ goal: 'g', allowed: ['src/**', 'db/**'], done: ['it works'], checks: [{ cmd: 'node -e "process.exit(0)"' }], ...brief }));
     return run('start', '--repo', repo, '--brief', file);
   };
-  const w = { tool: TOOL, dir, repo, env, git, run, start, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
+  const prove = (id, evidence = ['src/a.js:1']) => {
+    const file = path.join(dir, 'evidence.json');
+    fs.writeFileSync(file, JSON.stringify(evidence));
+    return run('done', id, '--evidence', file);
+  };
+  const w = { tool: TOOL, dir, repo, env, git, run, start, prove, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
   return w;
 }
 export const startTool = (args, env) => spawn(process.execPath, [TOOL, ...args], { env });
