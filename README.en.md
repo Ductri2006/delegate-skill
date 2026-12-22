@@ -10,15 +10,31 @@ A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or 
 
 > **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only been tested with a fake agent; no real review has completed yet. Read the diff before you agree to a commit.
 
+## Working principles
+
+When Codex writes the code (the `build` and `full` modes), a task only counts as finished after all 5 steps:
+
+| | Principle | If it is not met |
+|---|---|---|
+| 1 | **Know what "done" means before starting.** Every task has at least one item that a test or a line of code can prove. | The task cannot start |
+| 2 | **Hand over a clear task.** It says which files may change, which tests are locked, and which tests must run. | Changes outside the scope: no commit |
+| 3 | **Tests must pass on exactly the current code.** If the code changes after the tests, they run again. | No commit |
+| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. In `full`, Antigravity reviews it too. | Code changed after a review by Codex or Antigravity: a warning, and you decide |
+| 5 | **Every item needs evidence.** That is the name of a test or a line of code, recorded for the current code. | No commit if even one item is missing |
+
+After all 5 steps, Claude reports to you and commits only when you agree. Read that report closely, because there are things the script cannot check:
+
+- It knows whether evidence is there, not whether it is true.
+- Step 4 mostly relies on instructions. The script cannot tell whether Claude read the diff, and it does not refuse a commit when the Antigravity review is missing.
+- If a task lists no test commands, you only get a warning.
+
 ## Why this plugin
 
-The script checks the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run. The conditions for a commit apply to the `build` and `full` modes; in `solo` and `review`, Claude edits the folder you have open.
+The script checks the refusals above and the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run. The conditions for a commit apply to the `build` and `full` modes; in `solo` and `review`, Claude edits the folder you have open.
 
 - At most 2 writes (one write and one fix) and 2 reviews per task.
 - Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
 - No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
-- If the task lists test commands, no commit unless they passed on exactly the current code.
-- Every task needs a definition of done, and there is no commit until each item has evidence recorded for the current code. The script cannot tell whether that evidence is true, so read the list Claude shows you before you agree.
 - There is no push, merge or delete command.
 
 Claude is also told to lock the existing tests when it writes the task, and to run the tests of the code that uses what will change. The script does not force Claude to do this, but once a test is locked, it refuses a commit that changes it.

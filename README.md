@@ -10,15 +10,31 @@ Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex v
 
 > **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới thử bằng agent giả lập, chưa có lần review thật nào thành công. Hãy xem kỹ diff trước khi đồng ý commit.
 
+## Nguyên tắc làm việc
+
+Khi Codex viết code (chế độ `build` và `full`), một việc chỉ được coi là xong khi qua đủ 5 bước:
+
+| | Nguyên tắc | Nếu không đạt |
+|---|---|---|
+| 1 | **Biết thế nào là xong trước khi làm.** Mỗi việc có ít nhất một tiêu chí mà test hoặc một dòng code chứng minh được. | Không cho bắt đầu |
+| 2 | **Giao việc rõ ràng.** Bản giao việc ghi file nào được sửa, test nào bị khóa và lệnh test nào phải chạy. | Sửa ngoài phạm vi: không cho commit |
+| 3 | **Test phải đạt trên đúng code hiện tại.** Code đổi sau khi test thì phải test lại. | Không cho commit |
+| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full` có thêm Antigravity. | Code đổi sau lượt review của Codex hoặc Antigravity: cảnh báo để bạn quyết định |
+| 5 | **Mỗi tiêu chí phải có bằng chứng.** Bằng chứng là tên test hoặc dòng code, ghi cho đúng bản code hiện tại. | Thiếu một mục cũng không cho commit |
+
+Qua đủ 5 bước, Claude báo cáo cho bạn và chỉ commit khi bạn đồng ý. Hãy đọc kỹ báo cáo đó, vì script có những điều không kiểm tra được:
+
+- Script không biết bằng chứng đúng hay sai, chỉ biết có đủ hay không.
+- Bước 4 chủ yếu dựa vào lời dặn. Script không biết Claude có đọc diff hay chưa, và không chặn nếu thiếu lượt review của Antigravity.
+- Nếu việc không khai báo lệnh test, script chỉ cảnh báo.
+
 ## Vì sao có plugin này
 
-Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy. Các điều kiện trước khi commit áp dụng cho chế độ `build` và `full`; ở `solo` và `review`, Claude sửa thẳng trong thư mục bạn đang mở.
+Các điều kiện chặn ở trên và giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy. Các điều kiện trước khi commit áp dụng cho chế độ `build` và `full`; ở `solo` và `review`, Claude sửa thẳng trong thư mục bạn đang mở.
 
 - Tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review cho mỗi việc.
 - Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
 - Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
-- Nếu việc có khai báo lệnh test, không commit khi test chưa pass trên đúng phiên bản code hiện tại.
-- Mỗi việc phải có tiêu chí hoàn thành. Không commit khi còn tiêu chí chưa ghi bằng chứng cho phiên bản code hiện tại. Script không biết bằng chứng đúng hay sai, nên bạn hãy đọc danh sách Claude đưa trước khi đồng ý.
 - Không có lệnh push, merge hay xóa.
 
 Claude cũng được dặn khóa các test có sẵn khi giao việc, và chạy thêm test của phần code đang dùng chỗ sắp sửa. Đây là lời dặn, script không ép Claude làm; nhưng test nào đã khóa thì script không cho commit nếu nó bị sửa.
