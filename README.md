@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex viết code hoặc review**, còn Antigravity có thể review thêm khi việc rủi ro cao. Người viết làm trong một git worktree riêng, nên không đụng vào thư mục bạn đang mở.
+Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex viết code hoặc review**, còn Antigravity có thể review thêm khi việc rủi ro cao. Khi Codex viết, nó làm trong một git worktree riêng, nên không đụng vào thư mục bạn đang mở.
 
 ```text
 /delegate:task Thêm kiểm tra số điện thoại ở form đăng ký, có test
@@ -12,7 +12,7 @@ Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex v
 
 ## Vì sao có plugin này
 
-Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy.
+Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy. Các điều kiện trước khi commit áp dụng cho chế độ `build` và `full`; ở `solo` và `review`, Claude sửa thẳng trong thư mục bạn đang mở.
 
 - Tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review cho mỗi việc.
 - Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
@@ -58,6 +58,15 @@ npx skills add Ductri2006/delegate-skill -g -a claude-code --rename delegate
 
 Muốn dùng thử mà không cài, tải repo về rồi chạy `claude --plugin-dir <thư mục repo>`.
 
+**Cập nhật:** chạy hai lệnh dưới đây rồi mở phiên Claude Code mới. Nếu cài bằng `npx skills`, chạy lại lệnh cài.
+
+```bash
+claude plugin marketplace update ductri-delegate
+claude plugin update delegate@ductri-delegate
+```
+
+**Gỡ:** `claude plugin uninstall delegate@ductri-delegate`.
+
 ## Cách dùng
 
 Claude tự chọn chế độ. Bạn cũng có thể ghi tên chế độ vào cuối câu.
@@ -68,6 +77,25 @@ Claude tự chọn chế độ. Bạn cũng có thể ghi tên chế độ vào 
 | `review` | Sửa vừa, dễ sai logic | Claude viết, Codex review |
 | `build` | Việc dài, phạm vi rõ, có test | Codex viết, Claude review |
 | `full` | Phân quyền, migration, bảo mật | Codex viết, Antigravity review, rồi Claude review |
+
+Một việc `build` diễn ra như sau:
+
+1. Claude đọc code rồi viết bản giao việc: file được sửa, test bị khóa, thế nào là xong và lệnh test cần chạy.
+2. Claude hỏi bạn trước khi tạo worktree lần đầu trong project, rồi chạy test một lần để biết test nào đã hỏng sẵn.
+3. Codex viết code. Claude đọc diff, cho sửa thêm tối đa một lần, rồi chạy test.
+4. Claude báo cáo: đã đổi gì, kết quả test, và bằng chứng cho từng tiêu chí. Ví dụ: "Phần trăm âm thì báo lỗi: `discount.js:3`, test 'rejects negative discounts'".
+5. Bạn đồng ý thì Claude mới commit.
+
+Chế độ `full` thêm một lượt review của Antigravity ở bước 3.
+
+**Lấy code về nhánh của bạn:** commit nằm trên nhánh riêng tên `delegate/<mã việc>`, chưa có trong nhánh bạn đang làm. Bạn có thể nhờ Claude ghép, hoặc tự làm:
+
+```bash
+git diff main...delegate/<mã việc>    # xem thay đổi, đổi main thành nhánh của bạn
+git merge delegate/<mã việc>
+```
+
+**Dọn dẹp:** plugin không tự xóa gì. Khi đã ghép xong, xem `git worktree list`, rồi chạy `git worktree remove <đường dẫn>` và `git branch -d delegate/<mã việc>`. Giữ worktree lại cũng được, việc sau sẽ dùng tiếp.
 
 Project phải là repo git có ít nhất một commit. Worktree bắt đầu từ commit gần nhất, nên thay đổi chưa commit không có trong đó. File bị gitignore như `.env` cũng vậy, vì thế test cần `.env` có thể fail.
 
@@ -99,7 +127,7 @@ npm test                              # dùng agent giả, không tốn quota
 claude plugin validate --strict .
 ```
 
-Báo lỗi hoặc góp ý: mở issue, kèm kết quả của lệnh `doctor` (nhớ xóa tên người dùng trong đường dẫn) và nội dung dòng `STOP`.
+Báo lỗi hoặc góp ý: mở issue, kèm nội dung dòng `STOP` và kết quả của lệnh `doctor`. Để lấy kết quả đó, gõ `/delegate:task chạy doctor rồi cho tôi xem kết quả`. Nhớ xóa tên người dùng trong đường dẫn trước khi gửi.
 
 ## Giấy phép
 

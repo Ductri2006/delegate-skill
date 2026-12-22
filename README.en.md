@@ -2,7 +2,7 @@
 
 [Tiếng Việt](README.md)
 
-A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or reviews the code**, and Antigravity can add a second review for high-risk changes. The writer works in its own git worktree, so the folder you have open is not touched.
+A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or reviews the code**, and Antigravity can add a second review for high-risk changes. When Codex writes, it works in its own git worktree, so the folder you have open is not touched.
 
 ```text
 /delegate:task Validate phone numbers in the sign-up form, with tests
@@ -12,7 +12,7 @@ A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or 
 
 ## Why this plugin
 
-The script checks the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run.
+The script checks the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run. The conditions for a commit apply to the `build` and `full` modes; in `solo` and `review`, Claude edits the folder you have open.
 
 - At most 2 writes (one write and one fix) and 2 reviews per task.
 - Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
@@ -58,6 +58,15 @@ npx skills add Ductri2006/delegate-skill -g -a claude-code --rename delegate
 
 To try it without installing, download the repository and run `claude --plugin-dir <repository folder>`.
 
+**Update:** run the two commands below, then open a new Claude Code session. If you installed with `npx skills`, run the install command again.
+
+```bash
+claude plugin marketplace update ductri-delegate
+claude plugin update delegate@ductri-delegate
+```
+
+**Uninstall:** `claude plugin uninstall delegate@ductri-delegate`.
+
 ## Use
 
 Claude picks a mode. You can also name one at the end of your request.
@@ -68,6 +77,25 @@ Claude picks a mode. You can also name one at the end of your request.
 | `review` | Medium changes with tricky logic | Claude writes, Codex reviews |
 | `build` | Longer work with a clear scope and tests | Codex writes, Claude reviews |
 | `full` | Permissions, migrations, security | Codex writes, Antigravity reviews, then Claude reviews |
+
+A `build` task goes like this:
+
+1. Claude reads the code and writes the task: which files may change, which tests are locked, what counts as done, and which tests to run.
+2. Claude asks you before it creates the first worktree in a project, then runs the tests once to see which ones were already broken.
+3. Codex writes the code. Claude reads the diff, allows at most one round of fixes, and runs the tests.
+4. Claude reports what changed, the test results, and the evidence for each item. For example: "A negative percent is rejected: `discount.js:3`, test 'rejects negative discounts'".
+5. Claude commits only after you agree.
+
+The `full` mode adds a review by Antigravity in step 3.
+
+**Getting the code into your branch:** the commit is on its own branch named `delegate/<task id>`, not on the branch you are working on. Ask Claude to merge it, or do it yourself:
+
+```bash
+git diff main...delegate/<task id>    # look at the change; replace main with your branch
+git merge delegate/<task id>
+```
+
+**Cleaning up:** the plugin never deletes anything. Once the work is merged, look at `git worktree list`, then run `git worktree remove <path>` and `git branch -d delegate/<task id>`. You can also keep the worktree; the next task will use it again.
 
 The project must be a git repository with at least one commit. The worktree starts from the last commit, so uncommitted changes are not in it. Neither are ignored files such as `.env`, so tests that need `.env` may fail.
 
@@ -99,7 +127,7 @@ npm test                              # uses fake agents, no quota needed
 claude plugin validate --strict .
 ```
 
-To report a problem, open an issue with the output of `doctor` (remove your user name from the paths) and the `STOP` line.
+To report a problem, open an issue with the `STOP` line and the output of `doctor`. To get that output, type `/delegate:task run doctor and show me the output`. Remove your user name from the paths before you post it.
 
 ## License
 
