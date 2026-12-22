@@ -34,7 +34,7 @@ Write the code, then run `review --repo <repo> --goal "<goal>"`. Check each find
    `{"goal": "", "context": "relevant files, functions and constraints", "allowed": ["src/a/**"], "forbidden": [], "done": ["a criterion that can be checked"], "checks": [{"cwd": "web", "cmd": "npx vitest run src/x.test.ts"}]}`
    Keep `allowed` as narrow as possible. `checks` are the narrowest tests that prove the task is done.
 2. If this repository has no delegate worktree yet, ask the user before creating it. Then run `start --repo <repo> --brief <file>`. Ask again before installing dependencies in the worktree. It starts from the last commit, so uncommitted work is not in it.
-3. Tell the user they can follow along with `node "${CLAUDE_PLUGIN_ROOT}/runtime/delegate.mjs" watch`. Run `write <id>`, in the background if the task is long.
+3. Tell the user they can follow along with `node "${CLAUDE_PLUGIN_ROOT}/runtime/delegate.mjs" watch`. Always run `write <id>` in the background: it may take up to 2 hours, and a foreground command is cut off after 10 minutes at most.
 4. Read the diff in the worktree before you run anything from it. Do not rely on what the worker says it did. In full mode, also run `review <id> --by agy`.
 5. Drop findings you cannot confirm. If real ones remain, save them to a file and run `write <id> --findings <file>`. There is only one fix round; fix anything left yourself.
 6. Run `check <id>`. A failing test counts towards the same single fix round. Checks run with the user's normal permissions, not in a sandbox, which is why step 4 comes first.

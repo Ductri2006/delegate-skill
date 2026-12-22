@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Delegation runtime: Claude leads, Codex writes or reviews, agy reviews when signed in.
-// Limits live here, not in prompts, so no agent can talk its way past them.
+// Limits live here, not in prompts, so the workers cannot talk their way past them.
 // It never pushes, merges, or deletes anything.
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -21,7 +21,7 @@ const LIMIT = {
   reviews: 2,
   findings: 5,
   diffBytes: 200_000,
-  writeMs: num('DELEGATE_WRITE_MS', 10 * 60_000),
+  writeMs: num('DELEGATE_WRITE_MS', 2 * 60 * 60_000),
   reviewMs: num('DELEGATE_REVIEW_MS', 5 * 60_000),
   checkMs: num('DELEGATE_CHECK_MS', 10 * 60_000),
 };
@@ -152,6 +152,11 @@ function agentEnv(tmp, keep = []) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.includes(k) || !SECRET_ENV.test(k)));
   // Codex may write to the temp folder, so give it a private one.
   for (const k of Object.keys(env)) if (/^(TEMP|TMP|TMPDIR)$/i.test(k)) delete env[k];
+  // Codex prefers a pwsh on PATH, but its Windows sandbox may not run anything from the Microsoft Store folder,
+  // so a Store pwsh makes every command fail. Without those entries it uses the built-in PowerShell.
+  if (WINDOWS) {
+    for (const k of Object.keys(env)) if (/^PATH$/i.test(k)) env[k] = env[k].split(';').filter((d) => !/[\\/]WindowsApps([\\/"]|$)/i.test(d)).join(';');
+  }
   return { ...env, TEMP: tmp, TMP: tmp, TMPDIR: tmp };
 }
 const tail = (file, lines) => {

@@ -12,10 +12,10 @@ Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex v
 
 ## Vì sao có plugin này
 
-Các giới hạn nằm trong script, không nằm trong prompt, nên agent không tự nới được:
+Các giới hạn dưới đây do script kiểm tra, không chỉ dặn trong prompt, nên Codex và Antigravity không tự nới được. Claude là bên chạy script và được dặn không lách, nhưng script không ngăn được Claude tự chạy `git commit` hay mở một lượt mới. Vì vậy bạn vẫn nên để ý các lệnh Claude xin chạy.
 
 - Tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review cho mỗi việc.
-- Có timeout: viết 10 phút, review 5 phút, mỗi lệnh test 10 phút.
+- Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
 - Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
 - Nếu việc có khai báo lệnh test, không commit khi test chưa pass trên đúng phiên bản code hiện tại.
 - Không có lệnh push, merge hay xóa.
@@ -77,7 +77,7 @@ Project phải là repo git có ít nhất một commit. Worktree bắt đầu t
 | `DELEGATE_MODEL` | Model của Codex | Theo `config.toml` của Codex |
 | `DELEGATE_WT` | Nơi đặt worktree | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Nơi lưu log | `~/.delegate/runs` |
-| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeout, tính bằng mili giây | 600000, 300000, 600000 |
+| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeout, tính bằng mili giây | 7200000, 300000, 600000 |
 
 ## Phát triển
 

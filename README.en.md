@@ -12,10 +12,10 @@ A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or 
 
 ## Why this plugin
 
-The limits are in the script, not in a prompt, so an agent cannot relax them:
+The script checks the limits below instead of only asking for them in a prompt, so Codex and Antigravity cannot relax them. Claude runs the script and is told not to work around it, but the script cannot stop Claude from running `git commit` itself or starting a new run. Keep an eye on the commands Claude asks to run.
 
 - At most 2 writes (one write and one fix) and 2 reviews per task.
-- Timeouts: 10 minutes to write, 5 to review, 10 for each test command.
+- Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
 - No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
 - If the task lists test commands, no commit unless they passed on exactly the current code.
 - There is no push, merge or delete command.
@@ -77,7 +77,7 @@ The project must be a git repository with at least one commit. The worktree star
 | `DELEGATE_MODEL` | Codex model | From your Codex `config.toml` |
 | `DELEGATE_WT` | Where worktrees go | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Where logs go | `~/.delegate/runs` |
-| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeouts in milliseconds | 600000, 300000, 600000 |
+| `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeouts in milliseconds | 7200000, 300000, 600000 |
 
 ## Development
 

@@ -180,6 +180,21 @@ test('Codex is found on PATH, and only its own key is passed on', (t) => {
   assert.equal(seen.MY_API_KEY, undefined);
 });
 
+test('Microsoft Store folders are hidden from the worker on Windows only', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const key = Object.keys(w.env).find((k) => k.toUpperCase() === 'PATH');
+  const store = ['C:\\Program Files\\WindowsApps\\Microsoft.PowerShell_7', 'C:\\Users\\me\\AppData\\Local\\Microsoft\\WindowsApps'];
+  const kept = 'C:\\MyWindowsApps2';
+  w.env[key] = [w.env[key], ...store, kept].join(path.delimiter);
+  const r = w.run('write', w.start().json.id);
+  assert.equal(r.code, 0, r.err);
+  const seen = JSON.parse(fs.readFileSync(`${w.modeFile}.env`));
+  const value = seen[Object.keys(seen).find((k) => k.toUpperCase() === 'PATH')];
+  for (const dir of store) assert.equal(value.includes(dir), process.platform !== 'win32');
+  assert.ok(value.includes(kept));
+});
+
 test('watch follows new output and new runs', async (t) => {
   const runs = tempDir(t);
   const child = startTool(['watch'], { ...process.env, DELEGATE_RUNS: runs });
