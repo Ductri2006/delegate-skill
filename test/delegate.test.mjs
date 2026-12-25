@@ -337,10 +337,11 @@ test('audit lists unfinished runs and commits that no run accounts for', (t) => 
   const a = w.run('audit', '--since', '2000-01-01');
   assert.equal(a.code, 0, a.err);
   assert.deepEqual(a.json.runs, { build: 2, review: 0, folderGone: 0 });
-  assert.deepEqual(a.json.attention.map((x) => [x.id, x.problems]), [
-    [one.id, ['1 later commit(s) on its branch did not go through "commit"']],
-    [open.id, ['not finished', 'checks have not passed', 'no decision on finding 1 (major, src/a.js)']],
-  ]);
+  // By id, because two runs that start in the same second have no fixed order.
+  assert.deepEqual(Object.fromEntries(a.json.attention.map((x) => [x.id, x.problems])), {
+    [one.id]: ['1 later commit(s) on its branch did not go through "commit"'],
+    [open.id]: ['not finished', 'checks have not passed', 'no decision on finding 1 (major, src/a.js)'],
+  });
   assert.deepEqual(a.json.commitsOutsideARun.newest.map((c) => [c.subject, c.sensitive]).sort(), [['fix: straight to main', true], ['init', true], ['more', false]]);
   assert.equal(w.git(w.repo, 'status', '--porcelain'), before);
 });
