@@ -256,7 +256,7 @@ test('agy as the writer: limits, model, second review, early stop', (t) => {
   assert.equal(env.MY_API_KEY, undefined);
   const { deny, allow } = JSON.parse(fs.readFileSync(value('--settings'))).permissions;
   assert.equal(allow, undefined);
-  for (const rule of ['command(*)', 'mcp(*)', 'read_url(*)', `read_file(${w.repo.replaceAll('\\', '/')})`]) assert.ok(deny.includes(rule), rule);
+  for (const rule of ['command(*)', 'mcp(*)', 'read_url(*)', `read_file(${w.git(w.repo, 'rev-parse', '--show-toplevel')})`]) assert.ok(deny.includes(rule), rule);
   assert.deepEqual(fs.readdirSync(value('--add-dir')), ['write-1.md'], 'agy gets its task, not the records of the run');
   assert.match(fs.readFileSync(path.join(value('--add-dir'), 'write-1.md'), 'utf8'), /"goal": "g"[\s\S]*cannot run the tests/);
 
