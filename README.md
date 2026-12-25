@@ -2,30 +2,30 @@
 
 [English](README.en.md)
 
-Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex viết code hoặc review**, còn Antigravity có thể review thêm khi việc rủi ro cao. Khi Codex viết, nó làm trong một git worktree riêng, nên không đụng vào thư mục bạn đang mở.
+Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex hoặc Antigravity viết code**, và khi việc rủi ro cao thì có thêm người review thứ hai. Người viết làm trong một git worktree riêng, nên không đụng vào thư mục bạn đang mở.
 
 ```text
 /delegate:task Thêm kiểm tra số điện thoại ở form đăng ký, có test
 ```
 
-> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới chạy thật vài lượt: ở một ví dụ nhỏ có cài sẵn lỗi, nó tìm ra đủ, nhưng chưa thử với thay đổi lớn. Nó cũng hay báo hết quota; khi đó một agent Claude khác review thay. Hãy xem kỹ diff trước khi đồng ý commit.
+> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới chạy thật vài lượt trên ví dụ nhỏ, cả viết lẫn review, chưa thử với thay đổi lớn. Nó cũng hay báo hết quota; khi đó một agent Claude khác review thay. Hãy xem kỹ diff trước khi đồng ý commit.
 
 ## Nguyên tắc làm việc
 
-Khi Codex viết code (chế độ `build` và `full`), một việc chỉ được coi là xong khi qua đủ 5 bước:
+Khi Codex hoặc Antigravity viết code (chế độ `build` và `full`), một việc chỉ được coi là xong khi qua đủ 5 bước:
 
 | | Nguyên tắc | Nếu không đạt |
 |---|---|---|
 | 1 | **Biết thế nào là xong trước khi làm.** Mỗi việc có ít nhất một tiêu chí mà test hoặc một dòng code chứng minh được. | Không cho bắt đầu |
 | 2 | **Giao việc rõ ràng.** Bản giao việc ghi file nào được sửa, test nào bị khóa và lệnh test nào phải chạy. | Sửa ngoài phạm vi: không cho commit |
 | 3 | **Test phải đạt trên đúng code hiện tại.** Code đổi sau khi test thì phải test lại. | Không cho commit |
-| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full`, hoặc khi có file nhạy cảm bị sửa, phải có thêm người review thứ hai: Antigravity, hoặc một agent Claude khác nếu Antigravity không dùng được. Codex không được tự review code của nó. | Không cho commit khi người review thứ hai chưa xem đúng bản code cuối, hoặc khi còn lỗi nặng chưa có quyết định. Việc Claude tự đọc diff chỉ dựa vào lời dặn |
+| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của người viết. Ở `full`, hoặc khi có file nhạy cảm bị sửa, phải có thêm người review thứ hai: Codex hoặc Antigravity, tùy ai không viết, hoặc một agent Claude khác. Không ai được tự review code của mình. | Không cho commit khi người review thứ hai chưa xem đúng bản code cuối, hoặc khi còn lỗi nặng chưa có quyết định. Việc Claude tự đọc diff chỉ dựa vào lời dặn |
 | 5 | **Mỗi tiêu chí phải có bằng chứng.** Bằng chứng là tên test hoặc dòng code, ghi cho đúng bản code hiện tại. | Thiếu một mục, hoặc nêu dòng code không tồn tại, thì không cho commit |
 
 Qua đủ 5 bước, Claude báo cáo cho bạn và chỉ commit khi bạn đồng ý. Hãy đọc kỹ báo cáo đó, vì script có những điều không kiểm tra được:
 
 - Script biết bằng chứng có đủ không và dòng code được nêu có tồn tại không, nhưng không biết nó có chứng minh được tiêu chí hay không.
-- Script không biết Claude có đọc diff hay chưa. Với file nhạy cảm, script tự đòi người review thứ hai; các trường hợp `full` khác thì Claude là bên bật điều kiện đó. Khi agent Claude review thay Antigravity, script chỉ ghi nhận kết quả Claude đưa. Báo cáo cần nêu tên người review thứ hai; nếu không thấy, hãy hỏi lại.
+- Script không biết Claude có đọc diff hay chưa. Với file nhạy cảm, script tự đòi người review thứ hai; các trường hợp `full` khác thì Claude là bên bật điều kiện đó. Khi agent Claude review thay, script chỉ ghi nhận kết quả Claude đưa. Báo cáo cần nêu tên người review thứ hai; nếu không thấy, hãy hỏi lại.
 - Nếu việc không khai báo lệnh test, script chỉ cảnh báo. Script cũng cảnh báo khi trong worktree có file bị gitignore mà test có thể đang dựa vào.
 
 ## Vì sao có plugin này
@@ -93,18 +93,30 @@ Claude tự chọn chế độ. Bạn cũng có thể ghi tên chế độ vào 
 |---|---|---|
 | `solo` | Sửa nhỏ, UI, docs | Claude tự làm |
 | `review` | Sửa vừa, dễ sai logic | Claude viết, Codex review |
-| `build` | Việc dài, phạm vi rõ, có test | Codex viết, Claude review |
-| `full` | Phân quyền, migration, bảo mật | Codex viết, Claude và Antigravity cùng review |
+| `build` | Việc dài, phạm vi rõ, có test | Codex hoặc Antigravity viết, Claude review |
+| `full` | Phân quyền, migration, bảo mật | Codex hoặc Antigravity viết, Claude và một người khác cùng review |
 
 Một việc `build` diễn ra như sau:
 
 1. Claude đọc code rồi viết bản giao việc: file được sửa, test bị khóa, thế nào là xong và lệnh test cần chạy.
 2. Claude hỏi bạn trước khi tạo worktree lần đầu trong project, rồi chạy test một lần để biết test nào đã hỏng sẵn.
-3. Codex viết code. Claude đọc diff, cho sửa thêm tối đa một lần, rồi chạy test.
+3. Người viết làm code. Claude đọc diff, cho sửa thêm tối đa một lần, rồi chạy test.
 4. Claude báo cáo: đã đổi gì, kết quả test, và bằng chứng cho từng tiêu chí. Ví dụ: "Phần trăm âm thì báo lỗi: `discount.js:3`, test 'rejects negative discounts'".
 5. Bạn đồng ý thì Claude mới commit.
 
 Chế độ `full` thêm người review thứ hai ở bước 3. Code sửa sau lượt review đó thì phải review lại mới commit được.
+
+**Chọn ai làm gì:** bạn ghi thẳng vào câu giao việc.
+
+| Muốn chọn | Cách làm |
+|---|---|
+| Người viết và model | `/delegate:task <việc>, cho Antigravity viết bằng Gemini Helium XHigh` hoặc `..., cho Codex viết bằng gpt-6-luna` |
+| Người review thứ hai | `/delegate:task <việc> full, Codex viết, Antigravity review` |
+| Lead | Lead là model Claude đang chạy phiên đó. Chọn bằng `/model` trước khi giao việc |
+
+Người review thứ hai phải là công cụ khác với người viết: để Gemini Carbon xem code của Gemini Helium thì không được tính, vì cả hai đều chạy qua Antigravity.
+
+Không ghi gì thì Codex viết, với model trong cấu hình của Codex. Muốn đổi mặc định lâu dài, đặt `DELEGATE_WRITER=agy` và `DELEGATE_AGY_MODEL`. Lệnh `agy models` liệt kê các model của Antigravity, `agy usage` cho biết còn bao nhiêu lượt. Antigravity không tự chạy test được, nên Claude chạy test sau khi nó viết xong.
 
 **Lấy code về nhánh của bạn:** commit nằm trên nhánh riêng tên `delegate/<mã việc>`, chưa có trong nhánh bạn đang làm. Bạn có thể nhờ Claude ghép, hoặc tự làm:
 
@@ -119,13 +131,14 @@ Project phải là repo git có ít nhất một commit. Worktree bắt đầu t
 
 **Xem lại những gì bị bỏ sót:** gõ `/delegate:task chạy audit cho repo này`. Kết quả gồm các việc còn dang dở và các commit không đi qua plugin. Lệnh này chỉ đọc, không chặn gì, và không biết ai đã tạo các commit đó.
 
-**Xem agent đang làm gì:** khi bắt đầu một việc `build`, Claude đưa bạn lệnh `watch` để dán vào terminal khác. Codex hiện từng bước; `agy` chỉ báo khi xong.
+**Xem agent đang làm gì:** khi bắt đầu một việc `build`, Claude đưa bạn lệnh `watch` để dán vào terminal khác. Người viết hiện từng bước; `agy` khi review thì chỉ báo khi xong.
 
 ## Quyền riêng tư và an toàn
 
 - Code và mô tả việc được gửi tới OpenAI, và tới Google nếu dùng `agy`. Quota tính vào tài khoản của bạn. Đừng dùng với code bạn không được phép gửi ra ngoài.
 - Codex chạy trong sandbox, chỉ được ghi trong worktree và một thư mục tạm riêng. **Nhưng nó vẫn có thể đọc file khác trên máy.** Việc không đọc `.env` hiện chỉ dựa vào prompt.
-- `agy` được yêu cầu chỉ đọc, nhưng có thể vẫn sửa được file. Nếu code thay đổi trong lúc review, script báo lỗi và bỏ kết quả đó.
+- Khi `agy` viết code, nó bị cấm chạy lệnh, vào web và mở thư mục project gốc của bạn. Nó chỉ sửa được trong worktree và thư mục tạm của máy. Giới hạn này do chính Antigravity thực hiện, script chỉ khai báo.
+- Khi review, `agy` được yêu cầu chỉ đọc, nhưng có thể vẫn sửa được file. Nếu code thay đổi trong lúc review, script báo lỗi và bỏ kết quả đó.
 - Lệnh test chạy bằng quyền bình thường của bạn, không trong sandbox. Claude được dặn đọc diff trước khi chạy test.
 - Phần nhận diện khóa bí mật chỉ bắt được vài dạng phổ biến.
 - Brief, log và báo cáo nằm trong `~/.delegate/runs`, có thể chứa một phần code của bạn. Gỡ plugin không xóa thư mục này.
@@ -136,6 +149,8 @@ Project phải là repo git có ít nhất một commit. Worktree bắt đầu t
 |---|---|---|
 | `DELEGATE_CODEX`, `DELEGATE_AGY` | Đường dẫn đầy đủ tới CLI | Tự tìm |
 | `DELEGATE_MODEL` | Model của Codex | Theo `config.toml` của Codex |
+| `DELEGATE_WRITER` | Ai viết code: `codex` hoặc `agy` | `codex` |
+| `DELEGATE_AGY_MODEL` | Model của Antigravity | Theo cài đặt của Antigravity |
 | `DELEGATE_WT` | Nơi đặt worktree | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Nơi lưu log | `~/.delegate/runs` |
 | `DELEGATE_SENSITIVE` | Thêm file nhạy cảm, cách nhau bằng dấu phẩy, ví dụ `src/pay/**,lib/crypto/**` | Không có |

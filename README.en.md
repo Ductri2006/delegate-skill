@@ -2,30 +2,30 @@
 
 [Tiếng Việt](README.md)
 
-A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or reviews the code**, and Antigravity can add a second review for high-risk changes. When Codex writes, it works in its own git worktree, so the folder you have open is not touched.
+A Claude Code plugin. You hand over a task, **Claude leads**, **Codex or Antigravity writes the code**, and high-risk changes get a second reviewer. The writer works in its own git worktree, so the folder you have open is not touched.
 
 ```text
 /delegate:task Validate phone numbers in the sign-up form, with tests
 ```
 
-> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only completed a few real reviews: it found every defect planted in one small example, but has not been tried on larger changes. It also often reports that its quota is used up; another Claude agent then reviews instead. Read the diff before you agree to a commit.
+> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only run for real a few times, writing and reviewing small examples, and has not been tried on larger changes. It also often reports that its quota is used up; another Claude agent then reviews instead. Read the diff before you agree to a commit.
 
 ## Working principles
 
-When Codex writes the code (the `build` and `full` modes), a task only counts as finished after all 5 steps:
+When Codex or Antigravity writes the code (the `build` and `full` modes), a task only counts as finished after all 5 steps:
 
 | | Principle | If it is not met |
 |---|---|---|
 | 1 | **Know what "done" means before starting.** Every task has at least one item that a test or a line of code can prove. | The task cannot start |
 | 2 | **Hand over a clear task.** It says which files may change, which tests are locked, and which tests must run. | Changes outside the scope: no commit |
 | 3 | **Tests must pass on exactly the current code.** If the code changes after the tests, they run again. | No commit |
-| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. `full`, or any change to a sensitive file, also needs a second reviewer: Antigravity, or another Claude agent when Antigravity is not available. Codex cannot review its own code. | No commit until the second reviewer has seen the final code, or while a serious finding has no decision. That Claude reads the diff itself relies on instructions only |
+| 4 | **Review the final code.** Claude reads the diff and does not rely on what the writer says it did. `full`, or any change to a sensitive file, also needs a second reviewer: Codex or Antigravity, whichever did not write, or another Claude agent. Nobody reviews their own code. | No commit until the second reviewer has seen the final code, or while a serious finding has no decision. That Claude reads the diff itself relies on instructions only |
 | 5 | **Every item needs evidence.** That is the name of a test or a line of code, recorded for the current code. | No commit if even one item is missing, or if it names a line that does not exist |
 
 After all 5 steps, Claude reports to you and commits only when you agree. Read that report closely, because there are things the script cannot check:
 
 - It knows whether evidence is there and whether the lines it names exist, not whether they prove the item.
-- It cannot tell whether Claude read the diff. For sensitive files the script asks for a second review by itself; for other `full` tasks, Claude is the one who turns that on. When a Claude agent reviews in place of Antigravity, the script only records the result Claude gives it. The report should name the second reviewer; if it does not, ask.
+- It cannot tell whether Claude read the diff. For sensitive files the script asks for a second review by itself; for other `full` tasks, Claude is the one who turns that on. When a Claude agent reviews instead, the script only records the result Claude gives it. The report should name the second reviewer; if it does not, ask.
 - If a task lists no test commands, you only get a warning. You also get one when the worktree holds ignored files that a test may depend on.
 
 ## Why this plugin
@@ -93,18 +93,30 @@ Claude picks a mode. You can also name one at the end of your request.
 |---|---|---|
 | `solo` | Small edits, UI, docs | Claude does it |
 | `review` | Medium changes with tricky logic | Claude writes, Codex reviews |
-| `build` | Longer work with a clear scope and tests | Codex writes, Claude reviews |
-| `full` | Permissions, migrations, security | Codex writes, Claude and Antigravity review |
+| `build` | Longer work with a clear scope and tests | Codex or Antigravity writes, Claude reviews |
+| `full` | Permissions, migrations, security | Codex or Antigravity writes, Claude and one other review |
 
 A `build` task goes like this:
 
 1. Claude reads the code and writes the task: which files may change, which tests are locked, what counts as done, and which tests to run.
 2. Claude asks you before it creates the first worktree in a project, then runs the tests once to see which ones were already broken.
-3. Codex writes the code. Claude reads the diff, allows at most one round of fixes, and runs the tests.
+3. The writer writes the code. Claude reads the diff, allows at most one round of fixes, and runs the tests.
 4. Claude reports what changed, the test results, and the evidence for each item. For example: "A negative percent is rejected: `discount.js:3`, test 'rejects negative discounts'".
 5. Claude commits only after you agree.
 
 The `full` mode adds a second reviewer in step 3. If the code changes after that review, it has to be reviewed again before a commit.
+
+**Choosing who does what:** say it in the request.
+
+| To choose | Do this |
+|---|---|
+| The writer and its model | `/delegate:task <task>, let Antigravity write it with Gemini Helium XHigh` or `..., let Codex write it with gpt-6-luna` |
+| The second reviewer | `/delegate:task <task> full, Codex writes, Antigravity reviews` |
+| The lead | The lead is the Claude model your session runs on. Pick it with `/model` before you hand over the task |
+
+The second reviewer has to be a different tool than the writer. Gemini Carbon looking at Gemini Helium's code does not count, because both run through Antigravity.
+
+If you say nothing, Codex writes, with the model from your Codex settings. To change the default for good, set `DELEGATE_WRITER=agy` and `DELEGATE_AGY_MODEL`. `agy models` lists the Antigravity models and `agy usage` shows what is left of your quota. Antigravity cannot run the tests itself, so Claude runs them when it has finished.
 
 **Getting the code into your branch:** the commit is on its own branch named `delegate/<task id>`, not on the branch you are working on. Ask Claude to merge it, or do it yourself:
 
@@ -119,13 +131,14 @@ The project must be a git repository with at least one commit. The worktree star
 
 **Looking back at what was skipped:** type `/delegate:task run audit for this repository`. It lists unfinished tasks and commits that did not go through the plugin. It only reads, blocks nothing, and cannot tell who made those commits.
 
-**Watching the agents:** when a `build` starts, Claude gives you a `watch` command to paste into another terminal. Codex shows each step; `agy` only reports when it is done.
+**Watching the agents:** when a `build` starts, Claude gives you a `watch` command to paste into another terminal. The writer shows each step; `agy` as a reviewer only reports when it is done.
 
 ## Privacy and safety
 
 - Your code and the task description go to OpenAI, and to Google if you use `agy`. Usage counts against your own accounts. Do not use this on code you are not allowed to share.
 - Codex runs in a sandbox and can only write to the worktree and a private temporary folder. **It can still read other files on your computer.** Only the prompt tells it not to open `.env` files.
-- `agy` is asked to only read, but it may still be able to edit files. If the code changes during a review, the script reports it and discards the result.
+- When `agy` writes, it is denied commands, web access and your own project folder. It can only edit the worktree and the temporary folder of the computer. Antigravity itself enforces this; the script only declares it.
+- As a reviewer, `agy` is asked to only read, but it may still be able to edit files. If the code changes during a review, the script reports it and discards the result.
 - Test commands run with your normal permissions, not in a sandbox. Claude is told to read the diff before running them.
 - Secret detection only catches a few common key formats.
 - Briefs, logs and reports are kept in `~/.delegate/runs` and may contain parts of your code. Uninstalling the plugin does not delete that folder.
@@ -136,6 +149,8 @@ The project must be a git repository with at least one commit. The worktree star
 |---|---|---|
 | `DELEGATE_CODEX`, `DELEGATE_AGY` | Full path to the CLI | Found automatically |
 | `DELEGATE_MODEL` | Codex model | From your Codex `config.toml` |
+| `DELEGATE_WRITER` | Who writes the code: `codex` or `agy` | `codex` |
+| `DELEGATE_AGY_MODEL` | Antigravity model | From your Antigravity settings |
 | `DELEGATE_WT` | Where worktrees go | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Where logs go | `~/.delegate/runs` |
 | `DELEGATE_SENSITIVE` | More sensitive files, separated by commas, for example `src/pay/**,lib/crypto/**` | None |

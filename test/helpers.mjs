@@ -48,6 +48,8 @@ export function world(t) {
     DELEGATE_AGY: path.join(HERE, 'fake-agy.mjs'),
     DELEGATE_RUNS: path.join(dir, 'runs'),
     DELEGATE_WT: path.join(dir, 'worktrees'),
+    DELEGATE_WRITER: '',
+    DELEGATE_AGY_MODEL: '',
     FAKE_MODE_FILE: modeFile,
     MY_API_KEY: 'must-not-leak',
   };

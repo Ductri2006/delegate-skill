@@ -240,6 +240,74 @@ test('codex cannot be the second reviewer of code that codex wrote', (t) => {
   assert.equal(w.run('commit', own.id, '-m', 'x').code, 0);
 });
 
+test('agy as the writer: limits, model, second review, early stop', (t) => {
+  const w = world(t);
+  w.mode('good');
+  const seen = path.join(w.dir, 'agy.json');
+  w.env.FAKE_AGY_ARGS = seen;
+  const { id, workdir } = w.start({ secondReview: true }).json;
+  assert.match(w.run('write', id, '--by', 'claude').err, /writer must be codex or agy/);
+  const r = w.run('write', id, '--by', 'agy', '--model', 'gemini-best');
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual([r.json.by, r.json.model, r.json.changed], ['agy', 'gemini-best', [{ status: 'M', file: 'src/a.js' }]]);
+  const { args, env } = JSON.parse(fs.readFileSync(seen));
+  const value = (k) => args[args.indexOf(k) + 1];
+  assert.equal(value('--model'), 'gemini-best');
+  assert.equal(env.MY_API_KEY, undefined);
+  const { deny, allow } = JSON.parse(fs.readFileSync(value('--settings'))).permissions;
+  assert.equal(allow, undefined);
+  for (const rule of ['command(*)', 'mcp(*)', 'read_url(*)', `read_file(${w.repo.replaceAll('\\', '/')})`]) assert.ok(deny.includes(rule), rule);
+  assert.deepEqual(fs.readdirSync(value('--add-dir')), ['write-1.md'], 'agy gets its task, not the records of the run');
+  assert.match(fs.readFileSync(path.join(value('--add-dir'), 'write-1.md'), 'utf8'), /"goal": "g"[\s\S]*cannot run the tests/);
+
+  w.run('check', id);
+  assert.match(w.run('review', id, '--by', 'agy').json.note, /Antigravity wrote this code/);
+  w.decide(id, [{ n: 1, decision: 'rejected', reason: 'r' }]);
+  w.prove(id);
+  assert.match(w.run('commit', id, '-m', 'x').err, /none covers the current code\. Antigravity wrote/);
+  assert.equal(w.run('review', id, '--by', 'codex').json.note, undefined);
+  w.decide(id, [2, 3].map((n) => ({ n, decision: 'rejected', reason: 'r' })));
+  w.prove(id);
+  assert.equal(w.run('commit', id, '-m', 'x').code, 0);
+
+  const next = w.start().json;
+  w.env.DELEGATE_WRITER = 'agy';
+  w.env.DELEGATE_AGY_MODEL = 'gemini-nope';
+  assert.match(w.run('write', next.id).err, /no model called gemini-nope[\s\S]*gemini-best/);
+  w.env.DELEGATE_AGY_MODEL = 'gemini-fast';
+  const findings = path.join(w.dir, 'f.json');
+  fs.writeFileSync(findings, '[]');
+  w.env.FAKE_AGY = 'denied';
+  assert.match(w.run('write', next.id, '--findings', findings).err, /may not do this: write_file C:\/elsewhere\.txt\. What it changed so far/);
+  assert.match(fs.readFileSync(path.join(workdir, 'src/a.js'), 'utf8'), /by agy/);
+  const log = JSON.parse(fs.readFileSync(path.join(w.env.DELEGATE_RUNS, next.id, 'state.json')));
+  assert.deepEqual(log.wrote, ['agy'], 'an unfinished write still counts as its work');
+});
+
+test('the model of the writer and of the reviewer can be chosen for one step', (t) => {
+  const w = world(t);
+  w.mode('good');
+  w.env.DELEGATE_MODEL = 'usual';
+  const codexModel = () => { const a = JSON.parse(fs.readFileSync(`${w.modeFile}.args`)); return a[a.indexOf('-m') + 1]; };
+  const { id } = w.start().json;
+  assert.equal(w.run('write', id, '--by', 'codex', '--model', 'gpt-small', '--effort', 'low').json.model, 'gpt-small');
+  assert.equal(codexModel(), 'gpt-small');
+  assert.equal(w.run('review', id, '--by', 'codex').json.model, 'usual');
+  assert.equal(codexModel(), 'usual');
+  assert.equal(w.run('review', id, '--by', 'agy', '--model', 'gemini-best').json.model, 'gemini-best');
+  assert.match(w.run('review', '--by', 'agy', '--model', 'nope', '--goal', 'x').err, /no change|no model called nope/);
+});
+
+test('agy as the writer: quota and timeout', async (t) => {
+  const w = world(t);
+  w.env.DELEGATE_WRITER = 'agy';
+  w.env.FAKE_AGY = 'quota';
+  assert.match(w.run('write', w.start().json.id).err, /Antigravity failed \(exit 1\)\. It said: Individual quota reached/);
+  w.env.FAKE_AGY = 'hang';
+  w.env.DELEGATE_WRITE_MS = '-7000'; // agy gets 10 seconds more to stop by itself
+  assert.match(w.run('write', w.start().json.id).err, /Antigravity hit the time limit/);
+});
+
 test('a serious finding needs a decision, and "fixed" needs a change', (t) => {
   const w = world(t);
   const { id, workdir } = w.start().json;
