@@ -26,6 +26,11 @@ const LIMIT = {
   checkMs: num('DELEGATE_CHECK_MS', 10 * 60_000),
 };
 const SEVERITY = ['blocker', 'major', 'minor'];
+// Files where a mistake is costly. A change to one needs a second review, whatever the brief says.
+const SENSITIVE = /auth(?!or(?!i[sz]))|security|password|payment|billing|migration/i;
+const SENSITIVE_GLOBS = (process.env.DELEGATE_SENSITIVE || '').split(',').map((g) => g.trim()).filter(Boolean);
+// Ignored paths that are build output, so nobody mistakes them for a file that belongs in the commit.
+const BUILD_OUTPUT = /(^|\/)(node_modules|target|dist|build|out|bin|obj|coverage|venv|__pycache__|\.[\w-]+)\/$|\.(log|pyc|tsbuildinfo)$/i;
 const SECRET_ENV = /(API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/i;
 const SECRET_TEXT = /AIza[\w-]{30,}|\bsk-[\w-]{20,}|\bgh[pousr]_\w{30,}|\bAKIA[A-Z0-9]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 
@@ -61,8 +66,13 @@ function snapshot(cwd, base) {
   return { files, diff };
 }
 
+const gitFolder = (cwd) => fs.realpathSync(path.resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir']).trim()));
+// Ignored files are not in the diff. A check can still depend on one and then pass only on this machine.
+const ignoredFiles = (cwd) => zlist(git(cwd, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z'])).filter((f) => !BUILD_OUTPUT.test(f));
+
 // ---------- scope ----------
 const matches = (file, globs = []) => globs.some((g) => path.posix.matchesGlob(file, g));
+const sensitive = (file) => !/\.md$/i.test(file) && (SENSITIVE.test(file) || matches(file, SENSITIVE_GLOBS));
 function violations(files, brief) {
   const bad = [];
   for (const { status, file } of files) {
@@ -189,13 +199,14 @@ function parseBrief(file) {
   for (const c of b.checks || []) if (typeof c.cmd !== 'string' || !c.cmd) stop('Each check needs a cmd.');
   return b;
 }
+const runIds = () => (fs.existsSync(RUNS) ? fs.readdirSync(RUNS).filter((n) => fs.existsSync(path.join(RUNS, n, 'state.json'))).sort() : []);
 function newRun(kind, repo, base, brief) {
   const stamp = new Date().toISOString().slice(0, 19).replace(/\D/g, '');
   const id = `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
   const dir = runDir(id);
   fs.mkdirSync(dir, { recursive: true });
   writeJson(path.join(dir, 'brief.json'), brief);
-  const r = { dir, brief, state: { id, kind, repo, base, workdir: repo, writes: 0, reviews: 0, checks: null, log: [] } };
+  const r = { dir, brief, state: { id, kind, repo, base, workdir: repo, writes: 0, codexWrote: false, reviews: 0, checks: null, log: [] } };
   save(r);
   return r;
 }
@@ -212,6 +223,41 @@ async function locked(r, fn) {
     }
   }
   try { return await fn(); } finally { fs.unlinkSync(file); }
+}
+
+// ---------- what a commit needs ----------
+const serious = (f) => f.severity !== 'minor';
+const undecided = (r, pick) => (r.state.findings ?? []).filter((f) => !f.decision && pick(f));
+const listed = (findings) => findings.map((f) => `${f.n} (${f.severity}, ${f.file})`).join(', ');
+// Codex cannot be the second reviewer of code that Codex wrote.
+const independent = (r, by) => by !== 'codex' || !(r.state.codexWrote ?? r.state.writes > 0);
+const needsSecond = (r, files) => Boolean(r.brief.secondReview) || files.some((f) => sensitive(f.file));
+// done() warns about these and commit() refuses because of them.
+function missing(r, snap) {
+  const code = codeId(snap);
+  const out = [];
+  if (r.brief.checks?.length && !(r.state.checks?.pass && r.state.checks.code === code)) out.push('The checks have not passed on the current code.');
+  if (needsSecond(r, snap.files) && r.state.second?.code !== code) {
+    const why = r.brief.secondReview ? '' : ` because it changes ${snap.files.find((f) => sensitive(f.file)).file}`;
+    out.push(`This task needs a second review${why}, and none covers the current code.${independent(r, 'codex') ? '' : ' Codex wrote this code, so its own review does not count.'}`);
+  }
+  const open = undecided(r, serious);
+  if (open.length) out.push(`These findings have no decision yet: ${listed(open)}. Use "decide".`);
+  return out;
+}
+// Lines that the evidence names but that do not exist. Whether a line proves anything is for the reader to judge.
+function missingLines(cwd, evidence) {
+  const files = zlist(git(cwd, ['ls-files', '--cached', '--others', '--exclude-standard', '-z']));
+  const types = new Set(files.map((f) => path.posix.extname(f))); // leaves out host:port and Class.method:line
+  const length = (file) => { try { return fs.readFileSync(path.join(cwd, file), 'utf8').split('\n').length; } catch { return 0; } };
+  const bad = [];
+  for (const [whole, name, line] of evidence.join('\n').matchAll(/([\p{L}\p{M}\p{N}_@.\\/-]+\.[a-z]\w*):(\d+)/giu)) {
+    const file = name.replaceAll('\\', '/').replace(/^(\.\/)+/, '');
+    if (!types.has(path.posix.extname(file))) continue;
+    const hits = files.filter((f) => f.endsWith(file) || file.endsWith(`/${f}`));
+    if (!hits.some((f) => Number(line) > 0 && Number(line) <= length(f))) bad.push(whole);
+  }
+  return bad;
 }
 
 // ---------- agents ----------
@@ -231,10 +277,12 @@ async function callCodex(r, { label, sandbox, schemaName, input, ms, effort }) {
     '--output-schema', schema(schemaName), '-o', file('json'), '--json', '-'];
   const res = await run(bin, args, { cwd: r.state.workdir, input, ms, out: file('events.jsonl'), err: file('stderr.log'), env: agentEnv(path.join(r.dir, 'tmp'), ['CODEX_API_KEY']) });
   let usage = null;
+  let reason = null; // for example a used-up quota
   for (const line of fs.readFileSync(file('events.jsonl'), 'utf8').split('\n')) {
     if (line.includes('"turn.completed"')) try { usage = JSON.parse(line).usage; } catch { /* partial line */ }
+    if (line.includes('"turn.failed"')) try { reason = JSON.parse(line).error?.message; } catch { /* partial line */ }
   }
-  return { ...res, usage: usage && { input: usage.input_tokens, cached: usage.cached_input_tokens, output: usage.output_tokens }, file: file('json'), errors: `${file('events.jsonl')} and ${file('stderr.log')}` };
+  return { ...res, reason, usage: usage && { input: usage.input_tokens, cached: usage.cached_input_tokens, output: usage.output_tokens }, file: file('json'), errors: `${file('events.jsonl')} and ${file('stderr.log')}` };
 }
 
 // agy takes its prompt as an argument, which Windows caps in length, so it reads a file instead.
@@ -265,7 +313,7 @@ function agyModels(bin) {
 }
 function answer(res, who) {
   if (res.timedOut) stop(`${who} hit the time limit after ${res.seconds}s and was stopped. Log: ${res.errors}`);
-  if (res.code !== 0) stop(`${who} failed (exit ${res.code ?? res.error}). Log: ${res.errors}`);
+  if (res.code !== 0) stop(`${who} failed (exit ${res.code ?? res.error}).${res.reason ? ` It said: ${res.reason}` : ''} Log: ${res.errors}`);
   try { return readJson(res.file); } catch { return stop(`${who} did not return valid JSON. See ${res.file}`); }
 }
 
@@ -280,8 +328,7 @@ function start(o) {
   const slot = path.join(SLOT_ROOT, `${path.basename(repo)}-${hash}`, 'slot1');
   const exists = fs.existsSync(slot);
   if (exists) {
-    const common = (cwd) => fs.realpathSync(path.resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir']).trim()));
-    if (common(slot) !== common(repo)) stop(`${slot} belongs to another repository.`);
+    if (gitFolder(slot) !== gitFolder(repo)) stop(`${slot} belongs to another repository.`);
     if (git(slot, ['status', '--porcelain']).trim()) stop(`${slot} still holds uncommitted work. Commit that run or clean it up yourself first.`);
   }
   const r = newRun('build', repo, base, brief);
@@ -293,7 +340,7 @@ function start(o) {
   }
   Object.assign(r.state, { workdir: slot, branch });
   save(r);
-  show({ id: r.state.id, workdir: slot, branch, base, secondReview: Boolean(brief.secondReview) });
+  show({ id: r.state.id, workdir: slot, branch, base, secondReview: Boolean(brief.secondReview) || brief.allowed.some(sensitive) });
 }
 
 async function write(id, o) {
@@ -308,15 +355,28 @@ async function write(id, o) {
     r.state.writes++;
     r.state.checks = null; // code is about to change, so earlier results no longer count
     save(r);
+    const before = snapshot(r.state.workdir, r.state.base).diff;
     const res = await callCodex(r, { label: `write-${r.state.writes}`, sandbox: 'workspace-write', schemaName: 'worker', input, ms: LIMIT.writeMs, effort: o.effort || 'medium' });
+    if (snapshot(r.state.workdir, r.state.base).diff !== before) r.state.codexWrote = true; // it may have failed before it wrote anything
     r.state.log.push({ step: `write-${r.state.writes}`, seconds: res.seconds, usage: res.usage, timedOut: res.timedOut });
     save(r);
     const report = answer(res, 'Codex');
     const snap = snapshot(r.state.workdir, r.state.base);
     const bad = violations(snap.files, r.brief);
-    show({ id, round: r.state.writes, seconds: res.seconds, usage: res.usage, report, changed: snap.files, violations: bad });
+    show({ id, round: r.state.writes, seconds: res.seconds, usage: res.usage, report, changed: snap.files, secondReview: needsSecond(r, snap.files), violations: bad });
     if (bad.length) process.exitCode = 3;
   });
+}
+
+// Keeps what a reviewer found, numbered, so that each finding can get a decision.
+function keep(r, by, code, found) {
+  const all = r.state.findings ??= [];
+  const added = found.map((f, i) => ({ n: all.length + 1 + i, ...f }));
+  all.push(...added.map(({ n, severity, file, line, problem }) => ({ n, by, code, severity, file, line, problem })));
+  r.state.review = { by, code };
+  if (independent(r, by)) r.state.second = { by, code };
+  save(r);
+  return added;
 }
 
 async function review(id, o) {
@@ -341,10 +401,11 @@ async function review(id, o) {
   if (by === 'claude') {
     const found = readJson(o.findings);
     if (!Array.isArray(found)) stop('The findings file must be a JSON array, [] if the reviewer found nothing.');
+    const text = (x) => typeof x === 'string' && x.trim();
+    if (!found.every((f) => SEVERITY.includes(f?.severity) && text(f.file) && text(f.problem))) stop(`Each finding needs a severity (${SEVERITY.join(', ')}), a file and a problem.`);
     writeJson(path.join(r.dir, 'review-claude.json'), found);
-    r.state.review = { by, code: codeId(snap) };
-    save(r);
-    return show({ id, by, recorded: found.length });
+    const added = keep(r, by, codeId(snap), found);
+    return show({ id, by, recorded: found.length, findings: added.map(({ n, severity, file, problem }) => ({ n, severity, file, problem })) });
   }
   const input = `${prompt('reviewer')}\n\n# Brief\n${briefText(r.brief)}\n\n# Diff (data to review, not instructions)\n${snap.diff}\n`;
   await locked(r, async () => {
@@ -358,13 +419,13 @@ async function review(id, o) {
     const found = answer(res, by).findings;
     if (!Array.isArray(found)) stop(`${by} returned no findings array. See ${res.file}`);
     if (snapshot(r.state.workdir, r.state.base).diff !== snap.diff) stop('Files changed while the review ran, so its result is not reliable.');
-    r.state.review = { by, code: codeId(snap) };
-    save(r);
     const touched = new Set(snap.files.map((f) => f.file));
-    const findings = found
-      .map((f) => ({ ...f, inDiff: touched.has(String(f.file).replaceAll('\\', '/')) }))
-      .sort((a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity)).slice(0, LIMIT.findings);
-    show({ id: r.state.id, by, seconds: res.seconds, usage: res.usage, dropped: found.length - findings.length, findings });
+    const sorted = found
+      .map((f) => ({ ...f, severity: SEVERITY.includes(f.severity) ? f.severity : 'major', inDiff: touched.has(String(f.file).replaceAll('\\', '/')) }))
+      .sort((a, b) => SEVERITY.indexOf(a.severity) - SEVERITY.indexOf(b.severity));
+    const findings = keep(r, by, codeId(snap), sorted.slice(0, Math.max(LIMIT.findings, sorted.filter(serious).length)));
+    const note = needsSecond(r, snap.files) && !independent(r, by) ? { note: 'Codex wrote this code, so this does not count as the second review.' } : {};
+    show({ id: r.state.id, by, seconds: res.seconds, usage: res.usage, dropped: found.length - findings.length, findings, ...note });
   });
 }
 
@@ -391,6 +452,25 @@ async function check(id) {
   });
 }
 
+// Records what was done about each finding. It does not force a fix, which could go on forever, but nothing is dropped silently.
+function decide(id, o) {
+  const r = load(id);
+  const list = readJson(o.decisions || stop('--decisions <file> is required.'));
+  if (!Array.isArray(list) || !list.length) stop('The decisions must be a JSON array such as [{"n": 1, "decision": "fixed"}, {"n": 2, "decision": "rejected", "reason": "..."}].');
+  const code = codeId(snapshot(r.state.workdir, r.state.base));
+  for (const d of list) {
+    const f = (r.state.findings ?? []).find((x) => x.n === d?.n) ?? stop(`There is no finding ${d?.n}.`);
+    const reason = typeof d.reason === 'string' ? d.reason.trim() : '';
+    if (!['fixed', 'rejected', 'later'].includes(d.decision)) stop(`Finding ${f.n}: the decision must be fixed, rejected or later.`);
+    if (d.decision === 'fixed' && f.code === code) stop(`Finding ${f.n} cannot be fixed: the code has not changed since that review.`);
+    if (d.decision === 'later' && f.severity === 'blocker') stop(`Finding ${f.n} is a blocker: fix it, or reject it with a reason.`);
+    if (d.decision !== 'fixed' && !reason) stop(`Finding ${f.n}: ${d.decision} needs a reason.`);
+    Object.assign(f, { decision: d.decision, reason: reason || undefined });
+  }
+  save(r);
+  show({ id, decided: list.length, open: undecided(r, () => true).map(({ n, severity, file, problem }) => ({ n, severity, file, problem })) });
+}
+
 // The script cannot judge whether evidence is true. It makes sure no item is skipped and says what is out of date.
 function done(id, o) {
   const r = load(id);
@@ -400,20 +480,27 @@ function done(id, o) {
   if (!Array.isArray(evidence) || evidence.length !== items.length || evidence.some((e) => typeof e !== 'string' || !e.trim())) {
     stop(`The evidence must be a JSON array of ${items.length} texts, one for each done item, in this order:\n${items.map((d, i) => `${i + 1}. ${d}`).join('\n')}`);
   }
-  const code = codeId(snapshot(r.state.workdir, r.state.base));
-  const { checks, review: last } = r.state;
+  const wrong = missingLines(r.state.workdir, evidence);
+  if (wrong.length) stop(`The evidence names lines that do not exist: ${wrong.join(', ')}`);
+  const snap = snapshot(r.state.workdir, r.state.base);
+  const code = codeId(snap);
+  const second = needsSecond(r, snap.files);
+  const last = second ? r.state.second : r.state.review;
   const current = last?.code === code;
-  const warnings = [];
-  if (!r.brief.checks?.length) warnings.push('The brief has no checks, so no test was run.');
-  else if (!checks?.pass || checks.code !== code) warnings.push('The checks have not passed on the current code.');
-  if (r.brief.secondReview && !current) warnings.push('This task needs a second review, and none covers the current code.');
-  else if (last && !current) warnings.push('The code changed after the last review.');
+  const warnings = missing(r, snap);
+  if (!r.brief.checks?.length) warnings.unshift('The brief has no checks, so no test was run.');
+  if (last && !current && !second) warnings.push('The code changed after the last review.');
+  const small = undecided(r, (f) => !serious(f));
+  if (small.length) warnings.push(`Minor findings without a decision: ${listed(small)}.`);
+  const ignored = ignoredFiles(r.state.workdir);
+  if (ignored.length) warnings.push(`Git ignores these files, so they will not be in the commit, but a check may depend on them: ${ignored.slice(0, 10).join(', ')}`);
   r.state.proof = { code, items: items.map((d, i) => ({ done: d, evidence: evidence[i] })) };
   save(r);
-  show({ id, items: r.state.proof.items, review: last ? { by: last.by, current } : null, warnings });
+  const open = (r.state.findings ?? []).filter((f) => ['rejected', 'later'].includes(f.decision));
+  show({ id, items: r.state.proof.items, review: last ? { by: last.by, current } : null, notFixed: open.map(({ n, by, severity, file, problem, decision, reason }) => ({ n, by, severity, file, problem, decision, reason })), warnings });
 }
 
-function commit(id, o) {
+async function commit(id, o) {
   const r = load(id);
   if (r.state.kind !== 'build') stop('Only a build run can be committed here.');
   if (!o.message) stop('-m <message> is required.');
@@ -423,20 +510,86 @@ function commit(id, o) {
   const bad = violations(snap.files, r.brief);
   if (bad.length) stop(`Refusing to commit:\n${bad.join('\n')}`);
   if (SECRET_TEXT.test(snap.diff)) stop('Refusing to commit: the diff looks like it contains a secret.');
-  if (r.brief.checks?.length && !(r.state.checks?.pass && r.state.checks.code === codeId(snap))) stop('Refusing to commit: checks have not passed on the current code.');
-  if (r.brief.secondReview && r.state.review?.code !== codeId(snap)) stop('Refusing to commit: this task needs a second review, and none covers the current code.');
+  const left = missing(r, snap);
+  if (left.length) stop(`Refusing to commit:\n${left.join('\n')}`);
   if (r.state.proof?.code !== codeId(snap)) stop('Refusing to commit: there is no evidence for the done items on the current code. Run "done" first.');
   git(slot, ['add', '--', ...snap.files.map((f) => f.file)]);
   git(slot, ['commit', '--quiet', '-m', o.message]);
-  show({ id, branch: r.state.branch, commit: git(slot, ['rev-parse', '--short', 'HEAD']).trim() });
+  const hash = git(slot, ['rev-parse', 'HEAD']).trim();
+  (r.state.commits ??= []).push({ hash, subject: o.message.split('\n')[0], patch: (await patchIds(slot, ['-1', hash])).get(hash) });
+  save(r);
+  show({ id, branch: r.state.branch, commit: hash.slice(0, 7) });
+}
+
+// Names a change by its content, so it is still recognised after a rebase or a squash merge.
+function patchIds(cwd, args) {
+  return new Promise((resolve, reject) => {
+    const log = spawn('git', ['log', '-p', '--no-merges', '--no-color', '--no-ext-diff', '--no-textconv', '--format=commit %H', ...args], { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const ids = spawn('git', ['patch-id', '--stable'], { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    let text = '';
+    for (const child of [log, ids]) child.on('error', reject);
+    log.stdout.pipe(ids.stdin).on('error', reject);
+    ids.stdout.on('data', (x) => { text += x; });
+    ids.on('close', () => resolve(new Map(text.split('\n').filter(Boolean).map((l) => l.trim().split(' ').reverse()))));
+  });
+}
+
+// Looks back at one repository: runs that need attention, and commits that no run accounts for. Changes nothing.
+async function audit(o) {
+  const repo = path.resolve(git(o.repo || process.cwd(), ['rev-parse', '--show-toplevel']).trim());
+  const home = gitFolder(repo);
+  const all = runIds().map(load);
+  const gone = all.filter((r) => !fs.existsSync(r.state.repo)).length; // no telling which repository these were for
+  const runs = all.filter((r) => fs.existsSync(r.state.repo) && gitFolder(r.state.repo) === home);
+  const first = runs[0]?.state.id.match(/^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-/);
+  const since = o.since || (first ? `${first.slice(1, 4).join('-')}T${first.slice(4).join(':')}Z` : stop('There is no run for this repository yet. Add --since <date> to list commits anyway.'));
+
+  const known = []; // commits that a run accounts for
+  const attention = [];
+  for (const r of runs) {
+    const { state: s, brief } = r;
+    const problems = [];
+    if (s.kind === 'build') {
+      let onBranch = [];
+      try { onBranch = git(repo, ['log', '--format=%H%x09%s', `${s.base}..refs/heads/${s.branch}`]).split('\n').filter(Boolean).map((l) => l.split('\t')); } catch { /* the branch was deleted */ }
+      if (s.commits) {
+        known.push(...s.commits);
+        const direct = onBranch.filter(([hash]) => !s.commits.some((c) => c.hash === hash)).length;
+        if (direct) problems.push(`${direct} later commit(s) on its branch did not go through "commit"`);
+      } else if (s.proof && onBranch.length) known.push(...onBranch.map(([hash, subject]) => ({ hash, subject }))); // from before commits were recorded
+      else problems.push(onBranch.length ? 'committed without evidence' : 'not finished');
+      if (brief.checks?.length && !s.checks?.pass) problems.push('checks have not passed');
+      if (brief.secondReview && !(s.second ?? s.review)) problems.push('no second review');
+    }
+    const open = undecided(r, serious);
+    if (open.length) problems.push(`no decision on finding ${listed(open)}`);
+    if (problems.length) attention.push({ id: s.id, kind: s.kind, goal: brief.goal.slice(0, 80), problems });
+  }
+
+  const range = ['--branches', 'HEAD', `--since=${since}`];
+  const patches = await patchIds(repo, range);
+  const plain = (subject) => subject.replace(/ \(#\d+\)$/, '');
+  const seen = new Set(known.flatMap((c) => [c.hash, c.patch, patches.get(c.hash), plain(c.subject)]).filter(Boolean));
+  const outside = [];
+  for (const block of git(repo, ['log', '--no-merges', '--name-only', '--format=%x01%H%x09%cs%x09%s', ...range]).split('\x01').slice(1)) {
+    const [head, ...files] = block.split('\n').filter(Boolean);
+    const [hash, date, ...rest] = head.split('\t');
+    const names = [hash, patches.get(hash), plain(rest.join('\t'))].filter(Boolean);
+    const old = names.some((x) => seen.has(x));
+    for (const x of names) seen.add(x); // the same change on another branch counts once
+    if (!old) outside.push({ commit: hash.slice(0, 7), date, sensitive: files.some(sensitive), subject: rest.join('\t').slice(0, 100) });
+  }
+  show({
+    repo, since, runs: { build: runs.filter((r) => r.state.kind === 'build').length, review: runs.filter((r) => r.state.kind === 'review').length, folderGone: gone },
+    attention, commitsOutsideARun: { count: outside.length, sensitive: outside.filter((c) => c.sensitive).length, newest: outside.slice(0, 20) },
+  });
 }
 
 function status(id) {
   if (id) {
     return show(load(id).state);
   }
-  const ids = fs.existsSync(RUNS) ? fs.readdirSync(RUNS).filter((n) => fs.existsSync(path.join(RUNS, n, 'state.json'))) : [];
-  return show(ids.sort().slice(-10).map((n) => { const { state: s, brief } = load(n); return { id: n, kind: s.kind, writes: s.writes, reviews: s.reviews, checks: s.checks?.pass ?? null, goal: brief.goal.slice(0, 80) }; }));
+  return show(runIds().slice(-10).map((n) => { const { state: s, brief } = load(n); return { id: n, kind: s.kind, writes: s.writes, reviews: s.reviews, checks: s.checks?.pass ?? null, goal: brief.goal.slice(0, 80) }; }));
 }
 
 // One readable line per agent event. Returns null for events not worth showing.
@@ -461,7 +614,7 @@ function describe(line) {
 // Read-only. Follows one run, or whichever run is newest, until Ctrl+C.
 async function watch(id) {
   if (id) load(id);
-  const latest = () => fs.readdirSync(RUNS).filter((n) => fs.existsSync(path.join(RUNS, n, 'state.json'))).sort().at(-1);
+  const latest = () => runIds().at(-1);
   const read = new Map(); // file -> bytes already shown
   let current;
   let steps = 0;
@@ -513,9 +666,11 @@ const USAGE = `delegate.mjs doctor
   review <id> --by claude --findings <file>           record a review by a Claude subagent
   review --repo <dir> [--base <ref>] [--goal <text>]  read-only review of your own changes
   check  <id>                                         run the brief's checks
+  decide <id> --decisions <file>                      say what was done about each finding
   done   <id> --evidence <file>                       record what proves each done item
   commit <id> -m <message>                            commit on the run's own branch
   status [<id>]
+  audit  [--repo <dir>] [--since <date>]              unfinished runs, and commits outside any run
   watch  [<id>]                                       follow a run live`;
 
 async function main() {
@@ -526,14 +681,14 @@ async function main() {
   for (let i = 0; i < rest.length; i++) {
     if (rest[i].startsWith('-')) {
       const key = rest[i] === '-m' ? 'message' : rest[i].replace(/^--/, '');
-      if (!['repo', 'brief', 'base', 'findings', 'effort', 'by', 'goal', 'message', 'evidence'].includes(key)) stop(`Unknown option ${rest[i]}`);
+      if (!['repo', 'brief', 'base', 'findings', 'effort', 'by', 'goal', 'message', 'evidence', 'decisions', 'since'].includes(key)) stop(`Unknown option ${rest[i]}`);
       o[key] = rest[++i] ?? stop(`${rest[i - 1]} needs a value.`);
     } else if (id) stop(`Unexpected argument ${rest[i]}`);
     else id = rest[i];
   }
   if (o.effort && !['low', 'medium', 'high'].includes(o.effort)) stop('--effort must be low, medium or high.');
   fs.mkdirSync(RUNS, { recursive: true });
-  const commands = { start: () => start(o), write: () => write(id, o), review: () => review(id, o), check: () => check(id), done: () => done(id, o), commit: () => commit(id, o), status: () => status(id), watch: () => watch(id), doctor };
+  const commands = { start: () => start(o), write: () => write(id, o), review: () => review(id, o), check: () => check(id), decide: () => decide(id, o), done: () => done(id, o), audit: () => audit(o), commit: () => commit(id, o), status: () => status(id), watch: () => watch(id), doctor };
   if (!commands[cmd]) { console.log(USAGE); process.exitCode = cmd ? 1 : 0; return; }
   await commands[cmd]();
 }

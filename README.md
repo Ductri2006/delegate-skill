@@ -8,7 +8,7 @@ Plugin cho Claude Code: bạn giao một việc, **Claude làm lead**, **Codex v
 /delegate:task Thêm kiểm tra số điện thoại ở form đăng ký, có test
 ```
 
-> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới có hai lượt review thật, đều trên code không có lỗi, nên chưa rõ nó bắt lỗi tốt đến đâu. Nó cũng hay báo hết quota; khi đó một agent Claude khác review thay. Hãy xem kỹ diff trước khi đồng ý commit.
+> **Bản thử nghiệm (0.1).** Phần Codex đã chạy thật trên repo mẫu ở Windows. Phần Antigravity mới chạy thật vài lượt: ở một ví dụ nhỏ có cài sẵn lỗi, nó tìm ra đủ, nhưng chưa thử với thay đổi lớn. Nó cũng hay báo hết quota; khi đó một agent Claude khác review thay. Hãy xem kỹ diff trước khi đồng ý commit.
 
 ## Nguyên tắc làm việc
 
@@ -19,14 +19,14 @@ Khi Codex viết code (chế độ `build` và `full`), một việc chỉ đư�
 | 1 | **Biết thế nào là xong trước khi làm.** Mỗi việc có ít nhất một tiêu chí mà test hoặc một dòng code chứng minh được. | Không cho bắt đầu |
 | 2 | **Giao việc rõ ràng.** Bản giao việc ghi file nào được sửa, test nào bị khóa và lệnh test nào phải chạy. | Sửa ngoài phạm vi: không cho commit |
 | 3 | **Test phải đạt trên đúng code hiện tại.** Code đổi sau khi test thì phải test lại. | Không cho commit |
-| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full` phải có thêm người review thứ hai: Antigravity, hoặc một agent Claude khác nếu Antigravity không dùng được. | `full`: không cho commit khi người review thứ hai chưa xem đúng bản code cuối. `build`: chỉ dựa vào lời dặn |
-| 5 | **Mỗi tiêu chí phải có bằng chứng.** Bằng chứng là tên test hoặc dòng code, ghi cho đúng bản code hiện tại. | Thiếu một mục cũng không cho commit |
+| 4 | **Review đúng bản code cuối.** Claude đọc diff, không tin lời tự khai của Codex. Ở `full`, hoặc khi có file nhạy cảm bị sửa, phải có thêm người review thứ hai: Antigravity, hoặc một agent Claude khác nếu Antigravity không dùng được. Codex không được tự review code của nó. | Không cho commit khi người review thứ hai chưa xem đúng bản code cuối, hoặc khi còn lỗi nặng chưa có quyết định. Việc Claude tự đọc diff chỉ dựa vào lời dặn |
+| 5 | **Mỗi tiêu chí phải có bằng chứng.** Bằng chứng là tên test hoặc dòng code, ghi cho đúng bản code hiện tại. | Thiếu một mục, hoặc nêu dòng code không tồn tại, thì không cho commit |
 
 Qua đủ 5 bước, Claude báo cáo cho bạn và chỉ commit khi bạn đồng ý. Hãy đọc kỹ báo cáo đó, vì script có những điều không kiểm tra được:
 
-- Script không biết bằng chứng đúng hay sai, chỉ biết có đủ hay không.
-- Script không biết Claude có đọc diff hay chưa. Ở `full`, Claude là bên bật điều kiện phải có người review thứ hai. Khi agent Claude review thay Antigravity, script chỉ ghi nhận kết quả Claude đưa. Báo cáo cần nêu tên người review thứ hai; nếu không thấy, hãy hỏi lại.
-- Nếu việc không khai báo lệnh test, script chỉ cảnh báo.
+- Script biết bằng chứng có đủ không và dòng code được nêu có tồn tại không, nhưng không biết nó có chứng minh được tiêu chí hay không.
+- Script không biết Claude có đọc diff hay chưa. Với file nhạy cảm, script tự đòi người review thứ hai; các trường hợp `full` khác thì Claude là bên bật điều kiện đó. Khi agent Claude review thay Antigravity, script chỉ ghi nhận kết quả Claude đưa. Báo cáo cần nêu tên người review thứ hai; nếu không thấy, hãy hỏi lại.
+- Nếu việc không khai báo lệnh test, script chỉ cảnh báo. Script cũng cảnh báo khi trong worktree có file bị gitignore mà test có thể đang dựa vào.
 
 ## Vì sao có plugin này
 
@@ -35,6 +35,8 @@ Các điều kiện chặn ở trên và giới hạn dưới đây do script ki
 - Mỗi việc tối đa 2 lần viết (viết + 1 lần sửa) và 2 lần review của Codex hoặc Antigravity.
 - Có timeout: viết 2 tiếng, review 5 phút, mỗi lệnh test 10 phút.
 - Không commit nếu có file ngoài phạm vi, file `.env*`, migration cũ bị sửa, hoặc diff có vẻ chứa khóa bí mật.
+- Mỗi lỗi nặng (`blocker`, `major`) mà người review nêu ra phải có quyết định trước khi commit: đã sửa, bác bỏ kèm lý do, hoặc để sau kèm lý do. Lỗi `blocker` không được để sau. Script không bắt sửa hết mọi lỗi, để tránh vòng review kéo dài mãi.
+- File được coi là nhạy cảm khi đường dẫn có chữ liên quan tới đăng nhập, bảo mật, mật khẩu, thanh toán hoặc migration. Thêm mẫu của riêng bạn bằng `DELEGATE_SENSITIVE`.
 - Không có lệnh push, merge hay xóa.
 
 Claude cũng được dặn khóa các test có sẵn khi giao việc, và chạy thêm test của phần code đang dùng chỗ sắp sửa. Đây là lời dặn, script không ép Claude làm; nhưng test nào đã khóa thì script không cho commit nếu nó bị sửa.
@@ -115,6 +117,8 @@ git merge delegate/<mã việc>
 
 Project phải là repo git có ít nhất một commit. Worktree bắt đầu từ commit gần nhất, nên thay đổi chưa commit không có trong đó. File bị gitignore như `.env` cũng vậy, vì thế test cần `.env` có thể fail.
 
+**Xem lại những gì bị bỏ sót:** gõ `/delegate:task chạy audit cho repo này`. Kết quả gồm các việc còn dang dở và các commit không đi qua plugin. Lệnh này chỉ đọc, không chặn gì, và không biết ai đã tạo các commit đó.
+
 **Xem agent đang làm gì:** khi bắt đầu một việc `build`, Claude đưa bạn lệnh `watch` để dán vào terminal khác. Codex hiện từng bước; `agy` chỉ báo khi xong.
 
 ## Quyền riêng tư và an toàn
@@ -134,6 +138,7 @@ Project phải là repo git có ít nhất một commit. Worktree bắt đầu t
 | `DELEGATE_MODEL` | Model của Codex | Theo `config.toml` của Codex |
 | `DELEGATE_WT` | Nơi đặt worktree | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Nơi lưu log | `~/.delegate/runs` |
+| `DELEGATE_SENSITIVE` | Thêm file nhạy cảm, cách nhau bằng dấu phẩy, ví dụ `src/pay/**,lib/crypto/**` | Không có |
 | `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeout, tính bằng mili giây | 7200000, 300000, 600000 |
 
 ## Phát triển

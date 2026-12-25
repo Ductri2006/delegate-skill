@@ -62,12 +62,19 @@ export function world(t) {
     fs.writeFileSync(file, JSON.stringify({ goal: 'g', allowed: ['src/**', 'db/**'], done: ['it works'], checks: [{ cmd: 'node -e "process.exit(0)"' }], ...brief }));
     return run('start', '--repo', repo, '--brief', file);
   };
+  const json = (name, value) => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, JSON.stringify(value));
+    return file;
+  };
+  const decide = (id, list) => run('decide', id, '--decisions', json('decisions.json', list));
+  const claude = (id, findings) => run('review', id, '--by', 'claude', '--findings', json('claude.json', findings));
   const prove = (id, evidence = ['src/a.js:1']) => {
     const file = path.join(dir, 'evidence.json');
     fs.writeFileSync(file, JSON.stringify(evidence));
     return run('done', id, '--evidence', file);
   };
-  const w = { tool: TOOL, dir, repo, env, git, run, start, prove, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
+  const w = { tool: TOOL, dir, repo, env, git, run, start, prove, decide, claude, write, modeFile, mode: (m) => fs.writeFileSync(modeFile, m), append: (file, text) => fs.appendFileSync(path.join(repo, file), text) };
   return w;
 }
 export const startTool = (args, env) => spawn(process.execPath, [TOOL, ...args], { env });

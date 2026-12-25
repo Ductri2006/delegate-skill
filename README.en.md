@@ -8,7 +8,7 @@ A Claude Code plugin. You hand over a task, **Claude leads**, **Codex writes or 
 /delegate:task Validate phone numbers in the sign-up form, with tests
 ```
 
-> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has completed two real reviews, both on code without defects, so it is not clear yet how well it finds them. It also often reports that its quota is used up; another Claude agent then reviews instead. Read the diff before you agree to a commit.
+> **Experimental (0.1).** The Codex part has run for real on sample repositories on Windows. The Antigravity part has only completed a few real reviews: it found every defect planted in one small example, but has not been tried on larger changes. It also often reports that its quota is used up; another Claude agent then reviews instead. Read the diff before you agree to a commit.
 
 ## Working principles
 
@@ -19,14 +19,14 @@ When Codex writes the code (the `build` and `full` modes), a task only counts as
 | 1 | **Know what "done" means before starting.** Every task has at least one item that a test or a line of code can prove. | The task cannot start |
 | 2 | **Hand over a clear task.** It says which files may change, which tests are locked, and which tests must run. | Changes outside the scope: no commit |
 | 3 | **Tests must pass on exactly the current code.** If the code changes after the tests, they run again. | No commit |
-| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. `full` also needs a second reviewer: Antigravity, or another Claude agent when Antigravity is not available. | `full`: no commit until the second reviewer has seen the final code. `build`: relies on instructions only |
-| 5 | **Every item needs evidence.** That is the name of a test or a line of code, recorded for the current code. | No commit if even one item is missing |
+| 4 | **Review the final code.** Claude reads the diff and does not rely on what Codex says it did. `full`, or any change to a sensitive file, also needs a second reviewer: Antigravity, or another Claude agent when Antigravity is not available. Codex cannot review its own code. | No commit until the second reviewer has seen the final code, or while a serious finding has no decision. That Claude reads the diff itself relies on instructions only |
+| 5 | **Every item needs evidence.** That is the name of a test or a line of code, recorded for the current code. | No commit if even one item is missing, or if it names a line that does not exist |
 
 After all 5 steps, Claude reports to you and commits only when you agree. Read that report closely, because there are things the script cannot check:
 
-- It knows whether evidence is there, not whether it is true.
-- It cannot tell whether Claude read the diff. In `full`, Claude is the one who turns on the second-review requirement. When a Claude agent reviews in place of Antigravity, the script only records the result Claude gives it. The report should name the second reviewer; if it does not, ask.
-- If a task lists no test commands, you only get a warning.
+- It knows whether evidence is there and whether the lines it names exist, not whether they prove the item.
+- It cannot tell whether Claude read the diff. For sensitive files the script asks for a second review by itself; for other `full` tasks, Claude is the one who turns that on. When a Claude agent reviews in place of Antigravity, the script only records the result Claude gives it. The report should name the second reviewer; if it does not, ask.
+- If a task lists no test commands, you only get a warning. You also get one when the worktree holds ignored files that a test may depend on.
 
 ## Why this plugin
 
@@ -35,6 +35,8 @@ The script checks the refusals above and the limits below instead of only asking
 - At most 2 writes (one write and one fix) and 2 reviews by Codex or Antigravity per task.
 - Timeouts: 2 hours to write, 5 minutes to review, 10 minutes for each test command.
 - No commit if there are files outside the agreed scope, `.env*` files, edits to existing migrations, or a diff that looks like it contains a key.
+- Every serious finding (`blocker` or `major`) needs a decision before a commit: fixed, rejected with a reason, or put off with a reason. A `blocker` cannot be put off. The script does not demand that everything is fixed, so reviews do not go on forever.
+- A file counts as sensitive when its path has a word for sign-in, security, passwords, payment or migrations. Add your own patterns with `DELEGATE_SENSITIVE`.
 - There is no push, merge or delete command.
 
 Claude is also told to lock the existing tests when it writes the task, and to run the tests of the code that uses what will change. The script does not force Claude to do this, but once a test is locked, it refuses a commit that changes it.
@@ -115,6 +117,8 @@ git merge delegate/<task id>
 
 The project must be a git repository with at least one commit. The worktree starts from the last commit, so uncommitted changes are not in it. Neither are ignored files such as `.env`, so tests that need `.env` may fail.
 
+**Looking back at what was skipped:** type `/delegate:task run audit for this repository`. It lists unfinished tasks and commits that did not go through the plugin. It only reads, blocks nothing, and cannot tell who made those commits.
+
 **Watching the agents:** when a `build` starts, Claude gives you a `watch` command to paste into another terminal. Codex shows each step; `agy` only reports when it is done.
 
 ## Privacy and safety
@@ -134,6 +138,7 @@ The project must be a git repository with at least one commit. The worktree star
 | `DELEGATE_MODEL` | Codex model | From your Codex `config.toml` |
 | `DELEGATE_WT` | Where worktrees go | `~/.delegate/worktrees` |
 | `DELEGATE_RUNS` | Where logs go | `~/.delegate/runs` |
+| `DELEGATE_SENSITIVE` | More sensitive files, separated by commas, for example `src/pay/**,lib/crypto/**` | None |
 | `DELEGATE_WRITE_MS`, `DELEGATE_REVIEW_MS`, `DELEGATE_CHECK_MS` | Timeouts in milliseconds | 7200000, 300000, 600000 |
 
 ## Development
